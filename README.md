@@ -74,7 +74,18 @@ npm run icons
 2. Chrome menu → **Add to home screen** (the in-app **Install app** button also works).
 3. Launches standalone, full-screen, works offline. Media lives in IndexedDB, so projects persist.
 
-### Option B — Real APK (Capacitor + Android Studio)
+### Option B — Real APK (auto-built on GitHub, no tools needed)
+Every push to `main` (or a manual **Actions → Build Android APK → Run workflow**) builds a
+installable debug APK on GitHub's servers and attaches it to the run:
+
+1. Open the repo → **Actions** tab → latest "Build Android APK" run.
+2. Scroll to **Artifacts** → download `editit-debug-apk`.
+3. Unzip → `app-debug.apk` → copy to your phone → tap to install
+   (allow "Install unknown apps" when asked).
+
+Releases also carry the APK: **Releases → editit v1.2.0 → Downloads**.
+
+### Option C — Build the APK yourself (Capacitor + Android Studio)
 The `android/` platform project is already generated (Capacitor 8):
 
 ```bash
