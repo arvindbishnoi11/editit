@@ -1,0 +1,15 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+coverage
+*.log
+.stats.html
+
+# android build outputs (the android/ platform project itself IS committed)
+android/.gradle
+android/build
+android/app/build
+android/app/src/main/assets/public
+android/captures.out

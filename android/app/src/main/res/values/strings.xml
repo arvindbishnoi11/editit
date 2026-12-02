@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">editit</string>
+    <string name="title_activity_main">editit</string>
+    <string name="package_name">com.editit.videoeditor</string>
+    <string name="custom_url_scheme">com.editit.videoeditor</string>
+</resources>

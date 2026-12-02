@@ -1,0 +1,769 @@
+import { useMemo } from 'react';
+import { useApp } from '../../state/store';
+import { engine } from '../../engine/media';
+import { clipLen, findClip, projectDuration } from '../../lib/helpers';
+import {
+  BG_COLORS,
+  FILTER_PRESETS,
+  FONT_FACES,
+  STICKER_EMOJIS,
+  TEXT_ANIMS,
+  TEXT_COLORS,
+  TRANSITIONS,
+  filterCssString,
+  resolveFilterParams,
+  resolveRatio,
+} from '../../lib/constants';
+import { Icon } from '../Icons';
+import { ActionBtn, ChipGrid, ColorRow, Hint, Segmented, Slider, ToggleRow } from '../common/Controls';
+import type { AudioClip, Clip, MediaClip, StickerClip, TextClip, TransitionType } from '../../lib/types';
+
+function useSelClip(): Clip | null {
+  const project = useApp((s) => s.project);
+  const selectedClipId = useApp((s) => s.selectedClipId);
+  return useMemo(
+    () => (project && selectedClipId ? findClip(project, selectedClipId) : null),
+    [project, selectedClipId]
+  );
+}
+
+// ================= EDIT =================
+
+export function EditPanel() {
+  const clip = useSelClip();
+  const project = useApp((s) => s.project);
+  const splitSelected = useApp((s) => s.splitSelected);
+  const deleteSelected = useApp((s) => s.deleteSelected);
+  const rotate90 = useApp((s) => s.rotate90);
+  const flip = useApp((s) => s.flip);
+  const resetTransform = useApp((s) => s.resetTransform);
+  const openSheet = useApp((s) => s.openSheet);
+  const openTab = useApp((s) => s.openTab);
+  const undo = useApp((s) => s.undo);
+  const redo = useApp((s) => s.redo);
+  const canUndo = useApp((s) => s.historyPast.length > 0);
+  const canRedo = useApp((s) => s.historyFuture.length > 0);
+
+  if (!clip) {
+    const dur = projectDuration(project);
+    const count = project?.tracks.reduce((n, t) => n + t.clips.length, 0) ?? 0;
+    return (
+      <div className="panel">
+        <div className="info-card">
+          <div>
+            <strong>{count}</strong>
+            <span>clips</span>
+          </div>
+          <div>
+            <strong>{dur.toFixed(1)}s</strong>
+            <span>duration</span>
+          </div>
+          <div>
+            <strong>{project?.ratio === 'orig' ? 'ORIG' : project?.ratio}</strong>
+            <span>canvas</span>
+          </div>
+        </div>
+        <Hint>Tap a clip on the timeline to edit it. Drag clips to reorder, pull the edges to trim.</Hint>
+        <div className="panel-actions">
+          <ActionBtn icon="plus" label="Add media" primary onClick={() => openSheet('media')} />
+          <ActionBtn icon="undo" label="Undo" onClick={undo} disabled={!canUndo} />
+          <ActionBtn icon="redo" label="Redo" onClick={redo} disabled={!canRedo} />
+        </div>
+      </div>
+    );
+  }
+
+  const isMedia = clip.kind === 'video' || clip.kind === 'image';
+
+  return (
+    <div className="panel">
+      <p className="panel-sub">
+        {clip.kind === 'video'
+          ? 'Video clip'
+          : clip.kind === 'image'
+            ? 'Photo'
+            : clip.kind === 'audio'
+              ? 'Audio clip'
+              : clip.kind === 'text'
+                ? 'Text layer'
+                : 'Sticker'}
+      </p>
+      <div className="action-grid">
+        <ActionBtn icon="scissors" label="Split" onClick={splitSelected} primary />
+        <ActionBtn icon="trash" label="Delete" onClick={deleteSelected} danger />
+        {isMedia && <ActionBtn icon="rotate" label="Rotate 90°" onClick={rotate90} />}
+        {isMedia && <ActionBtn icon="flipH" label="Flip H" onClick={() => flip('h')} />}
+        {isMedia && <ActionBtn icon="flipV" label="Flip V" onClick={() => flip('v')} />}
+        {isMedia && <ActionBtn icon="reset" label="Reset" onClick={resetTransform} />}
+        {clip.kind === 'text' && <ActionBtn icon="edit" label="Style text" onClick={() => openTab('text')} primary />}
+        {clip.kind === 'text' && <ActionBtn icon="speed" label="Duration" onClick={() => openTab('text')} />}
+        {clip.kind === 'sticker' && <ActionBtn icon="speed" label="Size" onClick={() => openTab('stickers')} />}
+      </div>
+    </div>
+  );
+}
+
+// ================= AUDIO =================
+
+export function AudioPanel() {
+  const clip = useSelClip();
+  const setVolume = useApp((s) => s.setVolume);
+  const setMuted = useApp((s) => s.setMuted);
+  const setFadeIn = useApp((s) => s.setFadeIn);
+  const setFadeOut = useApp((s) => s.setFadeOut);
+  const dragBegin = useApp((s) => s.dragBegin);
+  const dragEnd = useApp((s) => s.dragEnd);
+  const openSheet = useApp((s) => s.openSheet);
+
+  if (!clip || (clip.kind !== 'audio' && clip.kind !== 'video')) {
+    return (
+      <div className="panel">
+        <Hint>Select an audio clip or a video clip to control its sound.</Hint>
+        <div className="panel-actions">
+          <ActionBtn icon="music" label="Add music" primary onClick={() => openSheet('media')} />
+        </div>
+      </div>
+    );
+  }
+
+  const isVideo = clip.kind === 'video';
+
+  return (
+    <div className="panel">
+      <Slider
+        label={isVideo ? 'Video sound' : 'Volume'}
+        value={clip.volume}
+        min={0}
+        max={2}
+        step={0.01}
+        onChange={setVolume}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(clip.id)}
+        format={(v) => `${Math.round(v * 100)}%`}
+      />
+      {isVideo && (
+        <ToggleRow label="Original sound" value={!clip.muted} onChange={(v) => setMuted(!v)} />
+      )}
+      <Slider
+        label="Fade in"
+        value={clip.fadeIn ?? 0}
+        min={0}
+        max={3}
+        step={0.05}
+        onChange={setFadeIn}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(clip.id)}
+        format={(v) => `${v.toFixed(1)}s`}
+      />
+      <Slider
+        label="Fade out"
+        value={clip.fadeOut ?? 0}
+        min={0}
+        max={3}
+        step={0.05}
+        onChange={setFadeOut}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(clip.id)}
+        format={(v) => `${v.toFixed(1)}s`}
+      />
+    </div>
+  );
+}
+
+// ================= TEXT =================
+
+export function TextPanel() {
+  const clip = useSelClip();
+  const addText = useApp((s) => s.addText);
+  const update = useApp((s) => s.updateSelectedText);
+  const deleteSelected = useApp((s) => s.deleteSelected);
+  const dragBegin = useApp((s) => s.dragBegin);
+  const dragEnd = useApp((s) => s.dragEnd);
+
+  if (!clip || clip.kind !== 'text') {
+    return (
+      <div className="panel">
+        <Hint>Add titles, captions and subtitles. Drag text on the preview to move it.</Hint>
+        <div className="panel-actions">
+          <ActionBtn icon="plus" label="Add text" primary onClick={addText} />
+        </div>
+      </div>
+    );
+  }
+
+  const tc = clip as TextClip;
+  const st = tc.style;
+  const tap = (fn: () => void) => {
+    dragBegin();
+    fn();
+    dragEnd();
+  };
+
+  return (
+    <div className="panel">
+      <textarea
+        className="text-area"
+        rows={2}
+        value={tc.text}
+        placeholder="Your text…"
+        onFocus={dragBegin}
+        onBlur={() => dragEnd(tc.id)}
+        onChange={(e) => update({ text: e.target.value })}
+      />
+
+      <Slider
+        label="Size"
+        value={st.size}
+        min={3}
+        max={18}
+        step={0.1}
+        onChange={(v) => update({ style: { size: v } })}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(tc.id)}
+        format={(v) => v.toFixed(1)}
+      />
+      <Slider
+        label="Duration"
+        value={tc.len}
+        min={0.5}
+        max={15}
+        step={0.1}
+        onChange={(v) => update({ len: v })}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(tc.id)}
+        format={(v) => `${v.toFixed(1)}s`}
+      />
+
+      <span className="field-label">Color</span>
+      <ColorRow colors={TEXT_COLORS} value={st.color} onSelect={(c) => tap(() => update({ style: { color: c } }))} allowCustom />
+
+      <span className="field-label">Background</span>
+      <Segmented
+        options={[
+          { key: 'none', label: 'None' },
+          { key: 'box', label: 'Box' },
+          { key: 'solid', label: 'Bar' },
+        ]}
+        value={st.bg}
+        onChange={(v) => tap(() => update({ style: { bg: v } }))}
+      />
+      {st.bg !== 'none' && (
+        <ColorRow
+          colors={TEXT_COLORS}
+          value={st.bgColor}
+          onSelect={(c) => tap(() => update({ style: { bgColor: c } }))}
+          allowCustom
+        />
+      )}
+
+      <span className="field-label">Font</span>
+      <div className="chip-grid">
+        {FONT_FACES.map((f) => (
+          <button
+            key={f.key}
+            type="button"
+            className={`chip${st.font === f.key ? ' active' : ''}`}
+            style={{ fontFamily: f.css }}
+            onClick={() => tap(() => update({ style: { font: f.key } }))}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="row-2">
+        <Segmented
+          options={[
+            { key: 'left', label: 'L' },
+            { key: 'center', label: 'C' },
+            { key: 'right', label: 'R' },
+          ]}
+          value={st.align}
+          onChange={(v) => tap(() => update({ style: { align: v } }))}
+        />
+        <div className="row-2-btns">
+          <button
+            type="button"
+            className={`chip mini${st.bold ? ' active' : ''}`}
+            onClick={() => tap(() => update({ style: { bold: !st.bold } }))}
+          >
+            <strong>B</strong>
+          </button>
+          <button
+            type="button"
+            className={`chip mini${st.italic ? ' active' : ''}`}
+            onClick={() => tap(() => update({ style: { italic: !st.italic } }))}
+          >
+            <em>I</em>
+          </button>
+        </div>
+      </div>
+
+      <span className="field-label">Animation</span>
+      <ChipGrid
+        options={TEXT_ANIMS}
+        value={tc.anim}
+        onSelect={(k) => tap(() => update({ anim: k as TextClip['anim'] }))}
+      />
+
+      <ToggleRow label="Shadow" value={st.shadow} onChange={(v) => tap(() => update({ style: { shadow: v } }))} />
+      <ToggleRow label="Outline" value={st.outline} onChange={(v) => tap(() => update({ style: { outline: v } }))} />
+
+      <div className="panel-actions">
+        <ActionBtn icon="trash" label="Delete text" onClick={deleteSelected} danger />
+      </div>
+    </div>
+  );
+}
+
+// ================= STICKERS =================
+
+export function StickerPanel() {
+  const clip = useSelClip();
+  const addSticker = useApp((s) => s.addSticker);
+  const update = useApp((s) => s.updateSelectedSticker);
+  const deleteSelected = useApp((s) => s.deleteSelected);
+  const dragBegin = useApp((s) => s.dragBegin);
+  const dragEnd = useApp((s) => s.dragEnd);
+
+  const selected = clip && clip.kind === 'sticker' ? (clip as StickerClip) : null;
+
+  return (
+    <div className="panel">
+      {selected ? (
+        <>
+          <div className="sticker-selected">
+            <span className="sticker-preview">{selected.emoji}</span>
+            <Slider
+              label="Size"
+              value={selected.size}
+              min={4}
+              max={60}
+              step={0.5}
+              onChange={(v) => update({ size: v })}
+              onBegin={dragBegin}
+              onEnd={() => dragEnd(selected.id)}
+              format={(v) => `${Math.round(v)}`}
+            />
+            <Slider
+              label="Rotate"
+              value={selected.rotation}
+              min={-180}
+              max={180}
+              step={1}
+              onChange={(v) => update({ rotation: v })}
+              onBegin={dragBegin}
+              onEnd={() => dragEnd(selected.id)}
+              format={(v) => `${Math.round(v)}°`}
+            />
+            <Slider
+              label="Duration"
+              value={selected.len}
+              min={0.5}
+              max={15}
+              step={0.1}
+              onChange={(v) => update({ len: v })}
+              onBegin={dragBegin}
+              onEnd={() => dragEnd(selected.id)}
+              format={(v) => `${v.toFixed(1)}s`}
+            />
+            <Hint>Drag the sticker on the preview to move it.</Hint>
+            <div className="panel-actions">
+              <ActionBtn icon="trash" label="Delete" onClick={deleteSelected} danger />
+            </div>
+          </div>
+          <span className="field-label">Change sticker</span>
+        </>
+      ) : (
+        <Hint>Tap an emoji to add it at the playhead. Drag it on the preview to position.</Hint>
+      )}
+      <div className="emoji-grid">
+        {STICKER_EMOJIS.map((e, i) => (
+          <button key={`${e}-${i}`} type="button" className="emoji-btn" onClick={() => addSticker(e)}>
+            {e}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ================= FILTERS =================
+
+export function FilterPanel() {
+  const clip = useSelClip();
+  const setPreset = useApp((s) => s.setFilterPreset);
+  const setIntensity = useApp((s) => s.setFilterIntensity);
+  const setAdjust = useApp((s) => s.setFilterAdjust);
+  const clearFilter = useApp((s) => s.clearFilter);
+  const dragBegin = useApp((s) => s.dragBegin);
+  const dragEnd = useApp((s) => s.dragEnd);
+
+  if (!clip || (clip.kind !== 'video' && clip.kind !== 'image')) {
+    return (
+      <div className="panel">
+        <Hint>Select a video or photo clip to apply filters.</Hint>
+      </div>
+    );
+  }
+
+  const mc = clip as MediaClip;
+  const asset = engine.getAsset(mc.assetId);
+  const poster = asset?.poster;
+  const f = mc.filter;
+  const intensity = f?.intensity ?? 0;
+  const params = f?.params ?? {};
+
+  return (
+    <div className="panel">
+      <div className="filter-carousel">
+        {FILTER_PRESETS.map((p) => {
+          const active = (f?.preset ?? 'none') === p.key;
+          const css =
+            p.key === 'none'
+              ? 'none'
+              : filterCssString(resolveFilterParams(p.key, Math.max(intensity, 0.9), {}));
+          return (
+            <button
+              key={p.key}
+              type="button"
+              className={`filter-card${active ? ' active' : ''}`}
+              onClick={() => setPreset(p.key)}
+            >
+              <span
+                className="filter-thumb"
+                style={
+                  poster
+                    ? { backgroundImage: `url(${poster})`, filter: css }
+                    : { background: 'linear-gradient(135deg,#1b212d,#12151d)', filter: css }
+                }
+              >
+                {!poster && <Icon name="film" size={16} />}
+              </span>
+              <span className="filter-label">{p.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <Slider
+        label="Intensity"
+        value={intensity}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={setIntensity}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(mc.id)}
+        format={(v) => `${Math.round(v * 100)}%`}
+      />
+
+      <span className="field-label">Adjust</span>
+      <Slider
+        label="Brightness"
+        value={params.brightness ?? 1}
+        min={0.4}
+        max={1.6}
+        step={0.01}
+        onChange={(v) => setAdjust('brightness', v)}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(mc.id)}
+        format={(v) => v.toFixed(2)}
+      />
+      <Slider
+        label="Contrast"
+        value={params.contrast ?? 1}
+        min={0.4}
+        max={1.6}
+        step={0.01}
+        onChange={(v) => setAdjust('contrast', v)}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(mc.id)}
+        format={(v) => v.toFixed(2)}
+      />
+      <Slider
+        label="Saturation"
+        value={params.saturate ?? 1}
+        min={0}
+        max={2}
+        step={0.01}
+        onChange={(v) => setAdjust('saturate', v)}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(mc.id)}
+        format={(v) => v.toFixed(2)}
+      />
+      <Slider
+        label="Tint"
+        value={params.hue ?? 0}
+        min={-60}
+        max={60}
+        step={1}
+        onChange={(v) => setAdjust('hue', v)}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(mc.id)}
+        format={(v) => `${Math.round(v)}°`}
+      />
+
+      <div className="panel-actions">
+        <ActionBtn icon="reset" label="Reset filters" onClick={clearFilter} />
+      </div>
+    </div>
+  );
+}
+
+// ================= SPEED =================
+
+const SPEED_CHIPS = [0.1, 0.2, 0.25, 0.33, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 5];
+
+export function SpeedPanel() {
+  const clip = useSelClip();
+  const setSpeed = useApp((s) => s.setSpeed);
+  const dragBegin = useApp((s) => s.dragBegin);
+  const dragEnd = useApp((s) => s.dragEnd);
+
+  if (!clip || (clip.kind !== 'video' && clip.kind !== 'image')) {
+    return (
+      <div className="panel">
+        <Hint>Select a video or photo clip to change its speed.</Hint>
+      </div>
+    );
+  }
+
+  const mc = clip as MediaClip;
+  const speed = mc.speed || 1;
+  const curLen = clipLen(mc);
+  const srcLen = mc.out - mc.in;
+
+  const tap = (fn: () => void) => {
+    dragBegin();
+    fn();
+    dragEnd();
+  };
+
+  return (
+    <div className="panel">
+      <div className="speed-readout">
+        <strong>{speed.toFixed(2)}×</strong>
+        <span>
+          {srcLen.toFixed(1)}s source → {curLen.toFixed(1)}s on timeline
+        </span>
+      </div>
+      <div className="chip-grid">
+        {SPEED_CHIPS.map((v) => (
+          <button
+            key={v}
+            type="button"
+            className={`chip${Math.abs(speed - v) < 0.005 ? ' active' : ''}`}
+            onClick={() => tap(() => setSpeed(v))}
+          >
+            {v}×
+          </button>
+        ))}
+      </div>
+      <Slider
+        label="Speed"
+        value={speed}
+        min={0.1}
+        max={5}
+        step={0.05}
+        onChange={setSpeed}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(mc.id)}
+        format={(v) => `${v.toFixed(2)}×`}
+      />
+      <Hint>
+        {speed < 0.5 ? 'Slow motion — great for B-roll and moments.' : speed > 1.5 ? 'Time-lapse speed.' : 'Normal speed.'}
+      </Hint>
+    </div>
+  );
+}
+
+// ================= TRANSITIONS =================
+
+export function TransitionPanel() {
+  const clip = useSelClip();
+  const project = useApp((s) => s.project);
+  const setTransition = useApp((s) => s.setTransition);
+  const dragBegin = useApp((s) => s.dragBegin);
+  const dragEnd = useApp((s) => s.dragEnd);
+
+  const info = useMemo(() => {
+    if (!project || !clip || clip.kind !== 'video') return null;
+    const vt = project.tracks.find((t) => t.kind === 'video');
+    if (!vt) return null;
+    const idx = vt.clips.findIndex((c) => c.id === clip.id);
+    if (idx <= 0) return { hasPrev: false as const };
+    const mc = clip as MediaClip;
+    return { hasPrev: true as const, transition: mc.transition };
+  }, [project, clip]);
+
+  if (!info || clip?.kind !== 'video') {
+    return (
+      <div className="panel">
+        <Hint>Select a video clip (not the first one) to add a transition before it.</Hint>
+      </div>
+    );
+  }
+
+  if (!info.hasPrev) {
+    return (
+      <div className="panel">
+        <Hint>This is the first clip — transitions play <em>between</em> two clips. Add another clip after it.</Hint>
+      </div>
+    );
+  }
+
+  const mc = clip as MediaClip;
+  const cur = mc.transition;
+  const tap = (fn: () => void) => {
+    dragBegin();
+    fn();
+    dragEnd();
+  };
+
+  return (
+    <div className="panel">
+      <div className="chip-grid">
+        {TRANSITIONS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            className={`chip${((cur?.type ?? 'none') === t.key && t.key !== 'none') || (t.key === 'none' && !cur) ? ' active' : ''}`}
+            onClick={() => tap(() => setTransition(t.key as TransitionType))}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {cur && (
+        <Slider
+          label="Duration"
+          value={cur.duration}
+          min={0.2}
+          max={2}
+          step={0.05}
+          onChange={(v) => setTransition(cur.type, v)}
+          onBegin={dragBegin}
+          onEnd={() => dragEnd(mc.id)}
+          format={(v) => `${v.toFixed(2)}s`}
+        />
+      )}
+      <Hint>Transitions overlap the end of the previous clip with the start of this one.</Hint>
+    </div>
+  );
+}
+
+// ================= CANVAS =================
+
+export function CanvasPanel() {
+  const project = useApp((s) => s.project);
+  const setRatio = useApp((s) => s.setRatio);
+  const setBg = useApp((s) => s.setBg);
+  if (!project) return null;
+
+  return (
+    <div className="panel">
+      <span className="field-label">Aspect ratio</span>
+      <div className="ratio-grid">
+        {(['9:16', '16:9', '1:1', '4:5', '4:3', 'orig'] as const).map((k) => {
+          const dims = resolveRatio(k, project.origW || 1920, project.origH || 1080);
+          const ar = dims.w / dims.h;
+          return (
+            <button
+              key={k}
+              type="button"
+              className={`ratio-card${project.ratio === k ? ' active' : ''}`}
+              onClick={() => setRatio(k)}
+            >
+              <span
+                className="ratio-box"
+                style={{
+                  width: ar >= 1 ? 34 : 34 * ar,
+                  height: ar >= 1 ? 34 / ar : 34,
+                }}
+              />
+              <span>{k === 'orig' ? 'Original' : k}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <span className="field-label">Background (when clip doesn't fill the frame)</span>
+      <Segmented
+        options={[
+          { key: 'fill', label: 'Fill' },
+          { key: 'blur', label: 'Blur' },
+          { key: 'color', label: 'Color' },
+        ]}
+        value={project.bg.type}
+        onChange={(v) => setBg(v)}
+      />
+      {project.bg.type === 'color' && (
+        <ColorRow colors={BG_COLORS} value={project.bg.color} onSelect={(c) => setBg('color', c)} allowCustom />
+      )}
+    </div>
+  );
+}
+
+// ================= EFFECTS =================
+
+export function EffectsPanel() {
+  const project = useApp((s) => s.project);
+  const setEffect = useApp((s) => s.setEffect);
+  const dragBegin = useApp((s) => s.dragBegin);
+  const dragEnd = useApp((s) => s.dragEnd);
+  if (!project) return null;
+  const fx = project.effects;
+
+  return (
+    <div className="panel">
+      <Hint>Global effects applied to the whole video.</Hint>
+      <Slider
+        label="Vignette"
+        value={fx.vignette}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={(v) => setEffect('vignette', v)}
+        onBegin={dragBegin}
+        onEnd={dragEnd}
+        format={(v) => `${Math.round(v * 100)}%`}
+      />
+      <Slider
+        label="Film grain"
+        value={fx.grain}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={(v) => setEffect('grain', v)}
+        onBegin={dragBegin}
+        onEnd={dragEnd}
+        format={(v) => `${Math.round(v * 100)}%`}
+      />
+      <Slider
+        label="Camera shake"
+        value={fx.shake}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={(v) => setEffect('shake', v)}
+        onBegin={dragBegin}
+        onEnd={dragEnd}
+        format={(v) => `${Math.round(v * 100)}%`}
+      />
+      <Slider
+        label="Glow"
+        value={fx.glow}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={(v) => setEffect('glow', v)}
+        onBegin={dragBegin}
+        onEnd={dragEnd}
+        format={(v) => `${Math.round(v * 100)}%`}
+      />
+    </div>
+  );
+}
+
+export type { AudioClip };
