@@ -34,7 +34,35 @@ export interface ClipFilter {
   params: Partial<FilterParams>; // custom adjustments layered on the preset
 }
 
-export type TransitionType = 'none' | 'fade' | 'white' | 'slide' | 'zoom' | 'wipe' | 'blur';
+export type TransitionType =
+  | 'none'
+  | 'fade'
+  | 'white'
+  | 'slide'
+  | 'zoom'
+  | 'wipe'
+  | 'blur'
+  | 'circle'
+  | 'spin'
+  | 'bounce'
+  | 'glitch';
+
+export type MotionType =
+  | 'none'
+  | 'zoomIn'
+  | 'zoomOut'
+  | 'kenBurns'
+  | 'panLeft'
+  | 'panRight'
+  | 'panUp'
+  | 'panDown';
+
+export interface ClipFx {
+  key: string;
+  amount: number; // 0..1
+}
+
+export type VoiceFx = 'none' | 'echo' | 'space' | 'robot';
 
 export interface Transition {
   type: TransitionType;
@@ -67,6 +95,9 @@ export interface MediaClip extends BaseClip {
   thumbs?: string[]; // cached timeline thumbnails (dataURLs)
   fadeIn?: number; // seconds
   fadeOut?: number;
+  motion?: MotionType; // ken-burns style camera motion
+  fx?: ClipFx[]; // video effects (particles / post-processing)
+  voiceFx?: VoiceFx; // audio effect for the clip's sound
 }
 
 export interface AudioClip extends BaseClip {
@@ -76,9 +107,22 @@ export interface AudioClip extends BaseClip {
   out: number;
   fadeIn?: number;
   fadeOut?: number;
+  voiceFx?: VoiceFx;
 }
 
-export type TextAnim = 'none' | 'fade' | 'rise' | 'pop' | 'type' | 'slide';
+export type TextAnim =
+  | 'none'
+  | 'fade'
+  | 'rise'
+  | 'pop'
+  | 'type'
+  | 'slide'
+  | 'bounce'
+  | 'swing'
+  | 'roll'
+  | 'glitch';
+
+export type StickerAnim = 'none' | 'bounce' | 'pulse' | 'spin' | 'float' | 'shake';
 
 export interface TextStyle {
   size: number; // % of canvas height
@@ -111,6 +155,7 @@ export interface StickerClip extends BaseClip {
   y: number;
   rotation: number; // degrees
   len: number;
+  anim?: StickerAnim;
 }
 
 export type Clip = MediaClip | AudioClip | TextClip | StickerClip;
@@ -170,6 +215,7 @@ export type TabKey =
   | 'audio'
   | 'text'
   | 'stickers'
+  | 'motion'
   | 'filters'
   | 'speed'
   | 'transitions'

@@ -1,4 +1,4 @@
-import type { Asset, AudioClip, Clip, MediaClip, Project } from '../lib/types';
+import type { Asset, AudioClip, Clip, MediaClip, Project, VoiceFx } from '../lib/types';
 import { clamp, clipLen, fadeFactor, uid } from '../lib/helpers';
 import { getBlob, getAssets } from '../lib/db';
 
@@ -23,6 +23,10 @@ export class MediaEngine {
   private wired = new Set<AnyMediaEl>();
   private images = new Map<string, HTMLImageElement>();
   private exportDest: MediaStreamAudioDestinationNode | null = null;
+  /** per-clip voice-FX chains sitting between the clip gain and master */
+  private fxChains = new Map<string, AudioNode[]>();
+  private fxOscillators = new Map<string, OscillatorNode>();
+  private voiceApplied = new Map<string, VoiceFx>();
 
   ensureContext(): AudioContext | null {
     if (!this.ctx) {
@@ -212,7 +216,120 @@ export class MediaEngine {
     }
   }
 
+  // ---------- voice fx (per-clip audio effects) ----------
+
+  private teardownVoiceFx(clipId: string): void {
+    const nodes = this.fxChains.get(clipId);
+    if (nodes) {
+      for (const n of nodes) {
+        try {
+          n.disconnect();
+        } catch {
+          /* ignore */
+        }
+      }
+      this.fxChains.delete(clipId);
+    }
+    const osc = this.fxOscillators.get(clipId);
+    if (osc) {
+      try {
+        osc.stop();
+        osc.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.fxOscillators.delete(clipId);
+    }
+    this.voiceApplied.delete(clipId);
+  }
+
+  /** route a clip's audio through its voice effect (echo / space / robot) */
+  applyVoiceFx(clipId: string, fx: VoiceFx): void {
+    if (this.voiceApplied.get(clipId) === fx) return;
+    this.voiceApplied.set(clipId, fx);
+    const ctx = this.ensureContext();
+    const el = this.els.get(clipId);
+    const g = el ? this.gains.get(el) : null;
+    if (!ctx || !g || !this.master) return;
+
+    this.teardownVoiceFx(clipId);
+    this.voiceApplied.set(clipId, fx);
+
+    // dry path first — fx chains replace it
+    try {
+      g.disconnect();
+    } catch {
+      /* ignore */
+    }
+    const dry = ctx.createGain();
+    dry.gain.value = 1;
+    g.connect(dry);
+    dry.connect(this.master);
+    const nodes: AudioNode[] = [dry];
+    if (fx === 'none') {
+      this.fxChains.set(clipId, nodes);
+      return;
+    }
+
+    try {
+      if (fx === 'echo' || fx === 'space') {
+        const delay = ctx.createDelay(2);
+        delay.delayTime.value = fx === 'echo' ? 0.28 : 0.16;
+        const fb = ctx.createGain();
+        fb.gain.value = fx === 'echo' ? 0.42 : 0.55;
+        const wet = ctx.createGain();
+        wet.gain.value = fx === 'echo' ? 0.5 : 0.6;
+        dry.gain.value = fx === 'echo' ? 0.8 : 0.7;
+        g.connect(delay);
+        delay.connect(fb);
+        fb.connect(delay);
+        if (fx === 'space') {
+          // shimmering, spacious tail: lowpass + second longer tap
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 2400;
+          const delay2 = ctx.createDelay(2);
+          delay2.delayTime.value = 0.37;
+          const wet2 = ctx.createGain();
+          wet2.gain.value = 0.3;
+          delay.connect(lp);
+          lp.connect(wet);
+          wet.connect(this.master);
+          lp.connect(delay2);
+          delay2.connect(wet2);
+          wet2.connect(this.master);
+          nodes.push(delay, fb, wet, lp, delay2, wet2);
+        } else {
+          delay.connect(wet);
+          wet.connect(this.master);
+          nodes.push(delay, fb, wet);
+        }
+      } else if (fx === 'robot') {
+        // ring-mod-ish: square-wave amplitude modulation of the voice
+        const ring = ctx.createGain();
+        ring.gain.value = 0;
+        const osc = ctx.createOscillator();
+        osc.type = 'square';
+        osc.frequency.value = 62;
+        const depth = ctx.createGain();
+        depth.gain.value = 1;
+        osc.connect(depth);
+        depth.connect(ring.gain);
+        osc.start();
+        dry.gain.value = 0.55;
+        g.connect(ring);
+        ring.connect(this.master);
+        this.fxOscillators.set(clipId, osc);
+        nodes.push(ring, depth);
+      }
+    } catch {
+      /* ignore — fall back to dry path */
+    }
+    this.fxChains.set(clipId, nodes);
+  }
+
   releaseClip(clipId: string): void {
+    this.teardownVoiceFx(clipId);
     const el = this.els.get(clipId);
     if (!el) return;
     try {
@@ -264,6 +381,8 @@ export class MediaEngine {
         const el = this.elementFor(clip as MediaClip | AudioClip);
         if (!el) continue;
         active.add(clip.id);
+        const vf = (clip as AudioClip).voiceFx ?? 'none';
+        this.applyVoiceFx(clip.id, vf);
 
         const mediaClip = clip as MediaClip | AudioClip;
         const speed = mediaClip.kind === 'video' ? clamp(mediaClip.speed, 0.0625, 16) : 1;

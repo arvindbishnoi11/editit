@@ -6,6 +6,7 @@ import { useApp } from '../src/state/store';
 import { engine, emptyProject } from '../src/engine/media';
 import { playback } from '../src/engine/playback';
 import { clipLen, projectDuration, reflowVideoTrack } from '../src/lib/helpers';
+import { computeFxMod, computeMotion, hashId } from '../src/engine/fx';
 import type { AudioClip, Clip, MediaClip, TextClip } from '../src/lib/types';
 
 let failures = 0;
@@ -148,6 +149,52 @@ check('ratio set', P().ratio === '16:9');
 // ---- effects ----
 useApp.getState().setEffect('vignette', 0.5);
 check('effect set', P().effects.vignette === 0.5);
+
+// ---- motion / per-clip fx / voice fx ----
+const vid = VT()[0];
+useApp.setState({ selectedClipId: vid.id });
+useApp.getState().setMotion('kenBurns');
+check('motion set', (clip(vid.id) as MediaClip).motion === 'kenBurns');
+useApp.getState().toggleClipFx('glitch');
+let fxOn = (clip(vid.id) as MediaClip).fx;
+check('fx toggled on', !!fxOn && fxOn.length === 1 && fxOn[0].key === 'glitch');
+useApp.getState().setFxAmount('glitch', 0.3);
+check('fx amount set', approx((clip(vid.id) as MediaClip).fx![0].amount, 0.3));
+useApp.getState().toggleClipFx('glitch');
+check('fx toggled off', (clip(vid.id) as MediaClip).fx === undefined);
+useApp.getState().setVoiceFx('echo');
+check('voice fx set', (clip(vid.id) as MediaClip).voiceFx === 'echo');
+useApp.getState().setVoiceFx('none');
+check('voice fx cleared', (clip(vid.id) as MediaClip).voiceFx === undefined);
+
+// ---- new transitions ----
+useApp.setState({ selectedClipId: VT()[1].id });
+useApp.getState().setTransition('glitch');
+check('glitch transition set', VT()[1].transition?.type === 'glitch');
+useApp.getState().setTransition('circle');
+check('iris transition set', VT()[1].transition?.type === 'circle');
+
+// ---- sticker + text anims ----
+useApp.setState({ selectedClipId: stkId });
+useApp.getState().updateSelectedSticker({ anim: 'spin' });
+check('sticker anim set', (clip(stkId) as { anim?: string }).anim === 'spin');
+useApp.setState({ selectedClipId: textId });
+useApp.getState().updateSelectedText({ anim: 'glitch' });
+check('text anim set', (clip(textId) as TextClip).anim === 'glitch');
+
+// ---- fx engine determinism (pure fn of time => identical frames) ----
+const m1 = computeMotion('kenBurns', 0.4, 720, 1280);
+const m2 = computeMotion('kenBurns', 0.4, 720, 1280);
+check('motion deterministic + non-null', m1 !== null && JSON.stringify(m1) === JSON.stringify(m2));
+check('motion none => null', computeMotion('none', 0.4, 720, 1280) === null);
+const modA = computeFxMod([{ key: 'zoomPulse', amount: 0.8 }], 1.234, hashId('clipX'));
+const modB = computeFxMod([{ key: 'zoomPulse', amount: 0.8 }], 1.234, hashId('clipX'));
+check('fx mod deterministic', JSON.stringify(modA) === JSON.stringify(modB));
+let flashSeen = 0;
+for (let i = 0; i < 200; i++) {
+  flashSeen = Math.max(flashSeen, computeFxMod([{ key: 'flash', amount: 1 }], i * 0.01, 7).flash);
+}
+check('flash fx flashes over time', flashSeen > 0.1, flashSeen);
 
 console.log(failures === 0 ? '\nALL SMOKE TESTS PASSED' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

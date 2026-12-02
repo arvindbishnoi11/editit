@@ -1,6 +1,18 @@
 import type { Asset, MediaClip, Project, StickerClip, TextClip } from '../lib/types';
 import { clamp, clipLen, easeInOut, easeOut, getTrack } from '../lib/helpers';
-import { filterCssString, fontCss, resolveFilterParams, resolveRatio } from '../lib/constants';
+import { filterCssString, fontCss, resolveFilterParams, resolveRatio, PARTICLE_FX_KEYS } from '../lib/constants';
+import {
+  compositePost,
+  computeFxMod,
+  computeMotion,
+  drawFxOverlay,
+  easeOutBack,
+  getScratch,
+  hashId,
+  hasPostFx,
+  rnd,
+  setFxHintDims,
+} from './fx';
 
 export interface RenderOpts {
   canvas: HTMLCanvasElement;
@@ -18,8 +30,11 @@ interface Xf {
   offX?: number;
   offY?: number;
   scale?: number;
-  blur?: number; // extra blur px (transitions)
+  blur?: number; // extra blur px (transitions/effects)
   clipW?: number; // wipe reveal width 0..1
+  clipCircle?: number; // iris reveal radius 0..1
+  rotExtra?: number; // additive rotation degrees (motion/effects/transitions)
+  hue?: number; // extra hue-rotate degrees
 }
 
 let supportsFilter = true;
@@ -76,6 +91,7 @@ export function renderFrame(o: RenderOpts): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   if (supportsFilter && typeof ctx.filter !== 'string') supportsFilter = false;
+  setFxHintDims(W, H);
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
@@ -109,9 +125,8 @@ export function renderFrame(o: RenderOpts): void {
       ctx.fillRect(-W, -H, W * 3, H * 3);
     } else if (project.bg.type === 'blur') {
       const first = active[0];
-      const asset = o.getAsset(first.assetId);
       const src = mediaSource(o, first);
-      if (src && asset) {
+      if (src) {
         drawWithFit(ctx, o, project, first, src.el, src.w, src.h, W, H, {
           mode: 'cover',
           blurPx: Math.max(6, Math.min(W, H) * 0.03),
@@ -128,7 +143,7 @@ export function renderFrame(o: RenderOpts): void {
   // Detect transition pairs first: clip B with a transition overlaps the tail of A.
   const partnerOf = new Map<string, MediaClip>();
   for (const c of active) {
-    const tr = (c as MediaClip).transition;
+    const tr = c.transition;
     if (!tr || tr.type === 'none') continue;
     const idx = clips.indexOf(c);
     if (idx <= 0) continue;
@@ -148,15 +163,15 @@ export function renderFrame(o: RenderOpts): void {
   }
   // singles first
   for (const c of active) {
-    if (!paired.has(c.id)) drawMedia(ctx, o, project, c, 1, {}, W, H);
+    if (!paired.has(c.id)) drawMedia(ctx, o, project, c, 1, {}, W, H, t);
   }
   // then transition pairs (incoming stays on top)
   for (const c of active) {
     const partner = partnerOf.get(c.id);
     if (!partner) continue;
-    const tr = (c as MediaClip).transition!;
+    const tr = c.transition!;
     const p = easeInOut(clamp((t - c.start) / Math.max(0.05, tr.duration), 0, 1));
-    drawTransitionPair(ctx, o, project, partner, c, tr.type, p, W, H);
+    drawTransitionPair(ctx, o, project, partner, c, tr.type, p, W, H, t);
   }
 
   // ----- glow (video only) -----
@@ -175,6 +190,16 @@ export function renderFrame(o: RenderOpts): void {
       });
     }
     ctx.restore();
+  }
+
+  // ----- particle / light fx overlays -----
+  for (const c of active) {
+    if (!c.fx) continue;
+    const seed = hashId(c.id);
+    c.fx.forEach((f, i) => {
+      if (!PARTICLE_FX_KEYS.includes(f.key)) return;
+      drawFxOverlay(ctx, W, H, t, f.key, f.amount, seed + i * 17);
+    });
   }
 
   // ----- clip fades (to black) -----
@@ -227,7 +252,7 @@ export function renderFrame(o: RenderOpts): void {
   }
 }
 
-// ---------- helpers ----------
+// ---------- media drawing ----------
 
 function mediaSource(
   o: RenderOpts,
@@ -253,14 +278,83 @@ function drawMedia(
   alpha: number,
   xf: Xf,
   W: number,
-  H: number
+  H: number,
+  t: number
 ): void {
   const src = mediaSource(o, clip);
   if (!src) return;
-  drawWithFit(ctx, o, project, clip, src.el, src.w, src.h, W, H, {
-    mode: project.bg.type === 'fill' ? 'cover' : 'contain',
-    ...xf,
-  });
+
+  // camera motion + effect modifiers
+  const len = clipLen(clip);
+  const p = clamp((t - clip.start) / Math.max(0.05, len), 0, 1);
+  const motion = computeMotion(clip.motion, p, W, H);
+  const mod = computeFxMod(clip.fx, t, hashId(clip.id));
+  const scale = (xf.scale ?? 1) * (motion?.scale ?? 1) * mod.scaleMul;
+  const offX = (xf.offX ?? 0) + (motion?.offX ?? 0) + mod.offX;
+  const offY = (xf.offY ?? 0) + (motion?.offY ?? 0) + mod.offY;
+  const rotExtra = (motion?.rot ?? 0) + mod.rot;
+  const blurAdd = (xf.blur ?? 0) + mod.blur;
+  const a = clamp(alpha * mod.alpha, 0, 1);
+  if (a <= 0.003) return;
+
+  const mode = project.bg.type === 'fill' ? 'cover' : 'contain';
+
+  if (hasPostFx(clip.fx) && clip.fx) {
+    const sc = getScratch(W, H);
+    if (sc) {
+      drawWithFit(sc.ctx, o, project, clip, src.el, src.w, src.h, W, H, {
+        mode,
+        alpha: 1,
+        offX,
+        offY,
+        scale,
+        rotExtra,
+        blur: blurAdd,
+        hue: mod.hue,
+      });
+      ctx.save();
+      ctx.globalAlpha = a;
+      compositePost(ctx, sc.canvas, W, H, t, clip.fx);
+      ctx.restore();
+    } else {
+      drawWithFit(ctx, o, project, clip, src.el, src.w, src.h, W, H, {
+        mode,
+        alpha: a,
+        offX,
+        offY,
+        scale,
+        rotExtra,
+        blur: blurAdd,
+        hue: mod.hue,
+      });
+    }
+  } else {
+    drawWithFit(ctx, o, project, clip, src.el, src.w, src.h, W, H, {
+      mode,
+      alpha: a,
+      offX,
+      offY,
+      scale,
+      rotExtra,
+      blur: blurAdd,
+      hue: mod.hue,
+    });
+  }
+
+  if (mod.flash > 0.004) {
+    ctx.save();
+    ctx.globalAlpha = clamp(mod.flash, 0, 1);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-W, -H, W * 3, H * 3);
+    ctx.restore();
+  }
+  if (mod.dark > 0.004) {
+    ctx.save();
+    ctx.globalAlpha = clamp(mod.dark, 0, 1);
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(-W, -H, W * 3, H * 3);
+    ctx.restore();
+  }
 }
 
 interface FitOpts extends Xf {
@@ -289,8 +383,7 @@ function drawWithFit(
   const fw = swap ? sh : sw;
   const fh = swap ? sw : sh;
 
-  let scale =
-    opts.mode === 'cover' ? Math.max(W / fw, H / fh) : Math.min(W / fw, H / fh);
+  let scale = opts.mode === 'cover' ? Math.max(W / fw, H / fh) : Math.min(W / fw, H / fh);
   scale *= opts.scaleMul ?? 1;
 
   const alpha = clamp(opts.alpha ?? 1, 0, 1);
@@ -298,34 +391,41 @@ function drawWithFit(
 
   ctx.save();
 
-  // wipe clip (canvas space, before transforms)
+  // wipes / iris (canvas space, before transforms)
   if (opts.clipW !== undefined && opts.clipW < 1) {
     ctx.beginPath();
     ctx.rect(-W, -H, W * (1 + clamp(opts.clipW, 0, 1)), H * 3);
     ctx.clip();
   }
+  if (opts.clipCircle !== undefined && opts.clipCircle < 1) {
+    const r = clamp(opts.clipCircle, 0, 1) * Math.hypot(W, H) * 0.62;
+    ctx.beginPath();
+    ctx.arc(W / 2, H / 2, Math.max(0.5, r), 0, Math.PI * 2);
+    ctx.clip();
+  }
 
   // filter
   let filter = '';
-  if (opts.blurPx && opts.blurPx > 0.2 && supportsFilter) filter += `blur(${opts.blurPx.toFixed(1)}px) `;
+  if ((opts.blurPx && opts.blurPx > 0.2) || (opts.blur && opts.blur > 0.2)) {
+    const b = (opts.blurPx ?? 0) + (opts.blur ?? 0);
+    if (b > 0.2 && supportsFilter) filter += `blur(${b.toFixed(1)}px) `;
+  }
   if (opts.filterOverride && supportsFilter) filter += opts.filterOverride;
-  else if (clip.filter && clip.filter.preset !== 'none' && supportsFilter) {
-    const params = resolveFilterParams(clip.filter.preset, clip.filter.intensity, clip.filter.params);
-    const css = filterCssString(params);
-    if (css) filter += css;
-  } else if (clip.filter && clip.filter.params && supportsFilter) {
-    const params = resolveFilterParams('none', 0, clip.filter.params);
-    const css = filterCssString(params);
-    if (css) filter += css;
+  else if (clip.filter && supportsFilter) {
+    if (clip.filter.preset !== 'none' || Object.keys(clip.filter.params ?? {}).length > 0) {
+      const params = resolveFilterParams(clip.filter.preset, clip.filter.intensity, clip.filter.params);
+      const css = filterCssString(params);
+      if (css) filter += css;
+    }
+  }
+  if (opts.hue && Math.abs(opts.hue) > 0.5 && supportsFilter) {
+    filter += `hue-rotate(${(opts.hue % 360).toFixed(1)}deg) `;
   }
   ctx.filter = filter || 'none';
-  if (opts.dim && opts.dim > 0) {
-    // dim handled via extra dark overlay after draw
-  }
 
   ctx.globalAlpha = alpha;
   ctx.translate(W / 2 + (opts.offX ?? 0), H / 2 + (opts.offY ?? 0));
-  ctx.rotate((rot * Math.PI) / 180);
+  ctx.rotate(((rot + (opts.rotExtra ?? 0)) * Math.PI) / 180);
   const sxx = (tr.flipH ? -1 : 1) * (opts.scale ?? 1);
   const syy = (tr.flipV ? -1 : 1) * (opts.scale ?? 1);
   ctx.scale(sxx, syy);
@@ -356,42 +456,72 @@ function drawTransitionPair(
   type: string,
   p: number,
   W: number,
-  H: number
+  H: number,
+  t: number
 ): void {
   switch (type) {
     case 'fade':
-      drawMedia(ctx, o, project, a, 1 - p, {}, W, H);
-      drawMedia(ctx, o, project, b, p, {}, W, H);
+      drawMedia(ctx, o, project, a, 1 - p, {}, W, H, t);
+      drawMedia(ctx, o, project, b, p, {}, W, H, t);
       break;
     case 'white': {
       if (p < 0.5) {
-        drawMedia(ctx, o, project, a, 1, {}, W, H);
+        drawMedia(ctx, o, project, a, 1, {}, W, H, t);
         whiteFlash(ctx, p * 2, W, H);
       } else {
-        drawMedia(ctx, o, project, b, 1, {}, W, H);
+        drawMedia(ctx, o, project, b, 1, {}, W, H, t);
         whiteFlash(ctx, (1 - p) * 2, W, H);
       }
       break;
     }
     case 'slide':
-      drawMedia(ctx, o, project, a, 1, { offX: -p * W }, W, H);
-      drawMedia(ctx, o, project, b, 1, { offX: (1 - p) * W }, W, H);
+      drawMedia(ctx, o, project, a, 1, { offX: -p * W }, W, H, t);
+      drawMedia(ctx, o, project, b, 1, { offX: (1 - p) * W }, W, H, t);
       break;
     case 'zoom':
-      drawMedia(ctx, o, project, a, 1 - p, { scale: 1 + 0.35 * p }, W, H);
-      drawMedia(ctx, o, project, b, p, { scale: 0.65 + 0.35 * p }, W, H);
+      drawMedia(ctx, o, project, a, 1 - p, { scale: 1 + 0.35 * p }, W, H, t);
+      drawMedia(ctx, o, project, b, p, { scale: 0.65 + 0.35 * p }, W, H, t);
       break;
     case 'wipe':
-      drawMedia(ctx, o, project, a, 1, {}, W, H);
-      drawMedia(ctx, o, project, b, 1, { clipW: p }, W, H);
+      drawMedia(ctx, o, project, a, 1, {}, W, H, t);
+      drawMedia(ctx, o, project, b, 1, { clipW: p }, W, H, t);
       break;
     case 'blur':
-      drawMedia(ctx, o, project, a, 1, { blur: p * 12 }, W, H);
-      drawMedia(ctx, o, project, b, Math.max(0.001, p), { blur: (1 - p) * 12 }, W, H);
+      drawMedia(ctx, o, project, a, 1, { blur: p * 12 }, W, H, t);
+      drawMedia(ctx, o, project, b, Math.max(0.001, p), { blur: (1 - p) * 12 }, W, H, t);
       break;
+    case 'circle':
+      drawMedia(ctx, o, project, a, 1, {}, W, H, t);
+      drawMedia(ctx, o, project, b, 1, { clipCircle: p }, W, H, t);
+      break;
+    case 'spin':
+      drawMedia(ctx, o, project, a, 1 - p, { scale: 1 + 0.4 * p, rotExtra: 14 * p }, W, H, t);
+      drawMedia(ctx, o, project, b, p, { scale: 0.6 + 0.4 * p, rotExtra: -14 * (1 - p) }, W, H, t);
+      break;
+    case 'bounce': {
+      const e = easeOutBack(p);
+      drawMedia(ctx, o, project, a, 1 - p * 0.5, {}, W, H, t);
+      drawMedia(ctx, o, project, b, Math.min(1, p * 2.2), { scale: Math.max(0.05, e) }, W, H, t);
+      break;
+    }
+    case 'glitch': {
+      const f = Math.floor(t * 16);
+      const jx = (rnd(f, 3) - 0.5) * W * 0.05 * (1 - Math.abs(p - 0.5) * 2);
+      drawMedia(ctx, o, project, a, 1 - p * 0.3, { offX: -jx }, W, H, t);
+      drawMedia(ctx, o, project, b, Math.min(1, p * 1.4), { offX: jx, offY: (rnd(f, 5) - 0.5) * H * 0.01 }, W, H, t);
+      // white glitch bands
+      ctx.save();
+      ctx.globalAlpha = 0.25 * (1 - Math.abs(p - 0.5) * 2);
+      ctx.fillStyle = '#ffffff';
+      const bandY = rnd(f, 9) * H;
+      ctx.fillRect(0, bandY, W, H * 0.03);
+      ctx.fillRect(0, rnd(f, 11) * H, W, H * 0.015);
+      ctx.restore();
+      break;
+    }
     default:
-      drawMedia(ctx, o, project, a, 1 - p, {}, W, H);
-      drawMedia(ctx, o, project, b, p, {}, W, H);
+      drawMedia(ctx, o, project, a, 1 - p, {}, W, H, t);
+      drawMedia(ctx, o, project, b, p, {}, W, H, t);
   }
 }
 
@@ -437,7 +567,9 @@ function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: number, 
   let dx = 0;
   let dy = 0;
   let sc = 1;
+  let rot = 0;
   let charLimit = -1;
+  let glitchRgb = 0; // amount of rgb-split for the glitch anim
 
   const inDur = Math.min(0.6, len * 0.45);
   const outDur = Math.min(0.4, len * 0.35);
@@ -457,20 +589,45 @@ function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: number, 
           alpha = Math.min(1, e * 1.4);
           sc = 0.55 + 0.45 * e + Math.sin(e * Math.PI) * 0.08;
           break;
+        case 'bounce': {
+          const eb = easeOutBack(p);
+          alpha = Math.min(1, p * 3);
+          sc = 0.3 + 0.7 * eb;
+          break;
+        }
+        case 'swing':
+          alpha = Math.min(1, p * 2.5);
+          rot = Math.sin(p * Math.PI * 4.5) * 16 * (1 - p);
+          break;
+        case 'roll':
+          alpha = e;
+          dy = (1 - e) * H * 0.1;
+          rot = -(1 - e) * 22;
+          break;
         case 'slide':
           alpha = e;
           dx = -(1 - e) * W * 0.3;
           break;
         case 'type': {
-          const full = clip.text;
-          charLimit = Math.floor(full.length * e);
+          charLimit = Math.floor(clip.text.length * e);
+          break;
+        }
+        case 'glitch': {
+          const gd = Math.min(0.7, inDur * 1.8);
+          if (local < gd) {
+            const gp = local / gd;
+            const f = Math.floor(t * 20);
+            glitchRgb = (1 - gp) * (0.5 + 0.5 * rnd(f, 13));
+            dx = (rnd(f, 3) - 0.5) * W * 0.05 * (1 - gp);
+            alpha = 1;
+          }
           break;
         }
         default:
           break;
       }
     }
-    if (local > len - outDur) {
+    if (local > len - outDur && clip.anim !== 'type') {
       alpha *= clamp((len - local) / Math.max(0.001, outDur), 0, 1);
     }
   }
@@ -490,13 +647,15 @@ function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: number, 
   const lines = wrapLines(ctx, text, maxW);
   const lineH = px * 1.28;
   const blockH = lines.length * lineH;
+  const widest = lines.reduce((m, l) => Math.max(m, ctx.measureText(l || ' ').width), px);
   const cx = (clip.x * 0.5 + 0.5) * W + dx;
   const cy = (clip.y * 0.5 + 0.5) * H + dy;
   const y0 = cy - blockH / 2 + lineH / 2;
 
-  if (sc !== 1) {
+  if (sc !== 1 || rot !== 0) {
     ctx.translate(cx, cy);
-    ctx.scale(sc, sc);
+    if (sc !== 1) ctx.scale(sc, sc);
+    if (rot !== 0) ctx.rotate((rot * Math.PI) / 180);
     ctx.translate(-cx, -cy);
   }
 
@@ -504,7 +663,6 @@ function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: number, 
 
   // background
   if (st.bg === 'solid') {
-    const widest = Math.max(...lines.map((l) => ctx.measureText(l || ' ').width), px);
     const padX = px * 0.45;
     const padY = px * 0.3;
     ctx.fillStyle = st.bgColor;
@@ -512,39 +670,76 @@ function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: number, 
     ctx.fill();
   }
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const y = y0 + i * lineH;
-    ctx.textAlign = st.align === 'left' ? 'left' : st.align === 'right' ? 'right' : 'center';
-    const lineW = ctx.measureText(line).width;
-    let x = cx;
-    if (st.align === 'left') x = cx - (Math.max(...lines.map((l) => ctx.measureText(l || ' ').width), 1)) / 2;
-    if (st.align === 'right') x = cx + (Math.max(...lines.map((l) => ctx.measureText(l || ' ').width), 1)) / 2;
+  const anchorX = (align: string): number => {
+    if (align === 'left') return cx - widest / 2;
+    if (align === 'right') return cx + widest / 2;
+    return cx;
+  };
 
-    if (st.bg === 'box' && line) {
-      const padX = px * 0.3;
-      const padY = px * 0.18;
-      ctx.fillStyle = st.bgColor;
-      rr(ctx, x - lineW / 2 - padX, y - lineH / 2 + (lineH - px * 1.1) / 2 - 0, lineW + padX * 2, px * 1.1 + padY, px * 0.2);
-      ctx.fill();
+  const drawBlock = (offX: number, colorOverride: string | null, comp: GlobalCompositeOperation, aMul: number): void => {
+    if (comp !== 'source-over') ctx.save();
+    ctx.globalCompositeOperation = comp;
+    ctx.globalAlpha = alpha * aMul;
+    ctx.textAlign = st.align;
+    const ax = anchorX(st.align);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line) continue;
+      const y = y0 + i * lineH;
+      let x = ax;
+      if (st.align === 'left') x = ax;
+      else if (st.align === 'right') x = ax;
+      else x = cx;
+      if (colorOverride) {
+        ctx.fillStyle = colorOverride;
+        ctx.fillText(line, x + offX, y);
+      } else {
+        if (st.shadow) {
+          ctx.shadowColor = 'rgba(0,0,0,0.55)';
+          ctx.shadowBlur = px * 0.16;
+          ctx.shadowOffsetY = px * 0.07;
+        }
+        if (st.outline) {
+          ctx.lineWidth = Math.max(1.5, px * 0.09);
+          ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+          ctx.lineJoin = 'round';
+          ctx.strokeText(line, x + offX, y);
+        }
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = st.color;
+        ctx.fillText(line, x + offX, y);
+      }
     }
+    if (comp !== 'source-over') ctx.restore();
+  };
 
-    if (st.shadow) {
-      ctx.shadowColor = 'rgba(0,0,0,0.55)';
-      ctx.shadowBlur = px * 0.16;
-      ctx.shadowOffsetY = px * 0.07;
+  if (glitchRgb > 0.02) {
+    const j = glitchRgb * px * 0.22;
+    drawBlock(-j, '#ff2d78', 'lighter', 0.85);
+    drawBlock(j, '#2de2ff', 'lighter', 0.85);
+    drawBlock(dx * 0, null, 'source-over', 1);
+  } else {
+    // per-line box backgrounds
+    if (st.bg === 'box') {
+      ctx.textAlign = st.align;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (!line) continue;
+        const y = y0 + i * lineH;
+        const lineW = ctx.measureText(line).width;
+        const padX = px * 0.3;
+        const padY = px * 0.18;
+        let bx = cx - lineW / 2;
+        if (st.align === 'left') bx = cx - widest / 2;
+        if (st.align === 'right') bx = cx + widest / 2 - lineW;
+        ctx.fillStyle = st.bgColor;
+        rr(ctx, bx - padX, y - lineH / 2 + (lineH - px * 1.1) / 2, lineW + padX * 2, px * 1.1 + padY, px * 0.2);
+        ctx.fill();
+      }
     }
-    if (st.outline) {
-      ctx.lineWidth = Math.max(1.5, px * 0.09);
-      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-      ctx.lineJoin = 'round';
-      ctx.strokeText(line, x, y);
-    }
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
-    ctx.fillStyle = st.color;
-    ctx.fillText(line, x, y);
+    drawBlock(0, null, 'source-over', 1);
   }
   ctx.restore();
 }
@@ -562,14 +757,44 @@ function drawStickerClip(ctx: CanvasRenderingContext2D, clip: StickerClip, t: nu
   if (alpha <= 0.004) return;
 
   const px = Math.max(8, (clip.size / 100) * H);
-  const x = (clip.x * 0.5 + 0.5) * W;
-  const y = (clip.y * 0.5 + 0.5) * H;
+  let x = (clip.x * 0.5 + 0.5) * W;
+  let y = (clip.y * 0.5 + 0.5) * H;
+  let rot = clip.rotation;
+  let scaleMul = 1;
+  const anim = clip.anim ?? 'none';
+
+  switch (anim) {
+    case 'bounce':
+      y -= Math.abs(Math.sin(t * 4.2)) * px * 0.3;
+      break;
+    case 'pulse':
+      scaleMul = 1 + 0.13 * Math.sin(t * 5);
+      break;
+    case 'spin':
+      rot += t * 140;
+      break;
+    case 'float':
+      y += Math.sin(t * 1.5) * px * 0.16;
+      x += Math.cos(t * 0.8) * px * 0.08;
+      rot += Math.sin(t * 0.9) * 10;
+      break;
+    case 'shake': {
+      const f = Math.floor(t * 18);
+      x += (rnd(f, 7) - 0.5) * px * 0.24;
+      y += (rnd(f, 13) - 0.5) * px * 0.24;
+      break;
+    }
+    default:
+      break;
+  }
+
+  const pop = local < inDur ? 0.6 + 0.4 * easeOut(clamp(local / Math.max(0.001, inDur), 0, 1)) : 1;
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(x, y);
-  ctx.rotate((clip.rotation * Math.PI) / 180);
-  const pop = local < inDur ? 0.6 + 0.4 * easeOut(clamp(local / Math.max(0.001, inDur), 0, 1)) : 1;
-  ctx.scale(pop, pop);
+  ctx.rotate((rot * Math.PI) / 180);
+  const s = pop * scaleMul;
+  ctx.scale(s, s);
   ctx.font = `${px}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

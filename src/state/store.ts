@@ -6,10 +6,12 @@ import type {
   Clip,
   ExportItem,
   MediaClip,
+  MotionType,
   Project,
   ProjectMeta,
   RatioKey,
   Screen,
+  StickerAnim,
   StickerClip,
   TabKey,
   TextClip,
@@ -17,6 +19,7 @@ import type {
   Track,
   TrackKind,
   TextStyle,
+  VoiceFx,
 } from '../lib/types';
 import * as db from '../lib/db';
 import { collectAssetIds, emptyProject, engine } from '../engine/media';
@@ -255,10 +258,18 @@ export interface AppState {
   setFadeOut: (v: number) => void;
   setTransition: (type: import('../lib/types').TransitionType, duration?: number) => void;
 
+  setMotion: (type: MotionType) => void;
+  toggleClipFx: (key: string) => void;
+  setFxAmount: (key: string, v: number) => void;
+  clearClipFx: () => void;
+  setVoiceFx: (fx: VoiceFx) => void;
+
   addText: () => void;
   updateSelectedText: (patch: Partial<Pick<TextClip, 'text' | 'x' | 'y' | 'len' | 'anim'>> & { style?: Partial<TextStyle> }) => void;
   addSticker: (emoji: string) => void;
-  updateSelectedSticker: (patch: Partial<Pick<StickerClip, 'emoji' | 'size' | 'x' | 'y' | 'rotation' | 'len'>>) => void;
+  updateSelectedSticker: (
+    patch: Partial<Pick<StickerClip, 'emoji' | 'size' | 'x' | 'y' | 'rotation' | 'len' | 'anim'>>
+  ) => void;
 
   setRatio: (key: RatioKey) => void;
   setBg: (type: 'fill' | 'blur' | 'color', color?: string) => void;
@@ -1041,6 +1052,60 @@ export const useApp = create<AppState>()(
       );
     },
 
+    setMotion(type) {
+      modifySelected(get, set, (c) => {
+        if (c.kind !== 'video' && c.kind !== 'image') return;
+        (c as MediaClip).motion = type === 'none' ? undefined : type;
+      });
+    },
+
+    toggleClipFx(key) {
+      modifySelected(get, set, (c) => {
+        if (c.kind !== 'video' && c.kind !== 'image') return;
+        const mc = c as MediaClip;
+        const fx = mc.fx ?? [];
+        const i = fx.findIndex((f) => f.key === key);
+        if (i >= 0) {
+          fx.splice(i, 1);
+        } else {
+          fx.push({ key, amount: 0.7 });
+        }
+        mc.fx = fx.length ? fx : undefined;
+      });
+      vibrate(8);
+    },
+
+    setFxAmount(key, v) {
+      modifySelected(
+        get,
+        set,
+        (c) => {
+          if (c.kind !== 'video' && c.kind !== 'image') return;
+          const mc = c as MediaClip;
+          const fx = mc.fx ?? [];
+          const f = fx.find((x) => x.key === key);
+          if (f) f.amount = clamp(v, 0, 1);
+          mc.fx = fx.length ? fx : undefined;
+        },
+        { history: false }
+      );
+    },
+
+    clearClipFx() {
+      modifySelected(get, set, (c) => {
+        if (c.kind !== 'video' && c.kind !== 'image') return;
+        (c as MediaClip).fx = undefined;
+      });
+    },
+
+    setVoiceFx(fx) {
+      modifySelected(get, set, (c) => {
+        if (c.kind === 'video' || c.kind === 'image' || c.kind === 'audio') {
+          (c as MediaClip | AudioClip).voiceFx = fx === 'none' ? undefined : fx;
+        }
+      });
+    },
+
     addText() {
       const p = get().project;
       if (!p) return;
@@ -1121,6 +1186,7 @@ export const useApp = create<AppState>()(
         if (patch.y !== undefined) sc.y = clamp(patch.y, -1, 1);
         if (patch.rotation !== undefined) sc.rotation = patch.rotation;
         if (patch.len !== undefined) sc.len = clamp(patch.len, 0.3, 900);
+        if (patch.anim !== undefined) sc.anim = patch.anim === 'none' ? undefined : patch.anim;
       }, { history: false });
     },
 

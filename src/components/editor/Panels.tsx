@@ -6,17 +6,21 @@ import {
   BG_COLORS,
   FILTER_PRESETS,
   FONT_FACES,
+  MOTIONS,
+  STICKER_ANIMS,
   STICKER_EMOJIS,
   TEXT_ANIMS,
   TEXT_COLORS,
   TRANSITIONS,
+  VIDEO_FX,
+  VOICE_FX,
   filterCssString,
   resolveFilterParams,
   resolveRatio,
 } from '../../lib/constants';
 import { Icon } from '../Icons';
 import { ActionBtn, ChipGrid, ColorRow, Hint, Segmented, Slider, ToggleRow } from '../common/Controls';
-import type { AudioClip, Clip, MediaClip, StickerClip, TextClip, TransitionType } from '../../lib/types';
+import type { AudioClip, Clip, MediaClip, StickerClip, TextClip, TransitionType, VoiceFx } from '../../lib/types';
 
 function useSelClip(): Clip | null {
   const project = useApp((s) => s.project);
@@ -111,6 +115,7 @@ export function AudioPanel() {
   const setMuted = useApp((s) => s.setMuted);
   const setFadeIn = useApp((s) => s.setFadeIn);
   const setFadeOut = useApp((s) => s.setFadeOut);
+  const setVoiceFx = useApp((s) => s.setVoiceFx);
   const dragBegin = useApp((s) => s.dragBegin);
   const dragEnd = useApp((s) => s.dragEnd);
   const openSheet = useApp((s) => s.openSheet);
@@ -127,6 +132,7 @@ export function AudioPanel() {
   }
 
   const isVideo = clip.kind === 'video';
+  const curVoice = (clip as AudioClip | MediaClip).voiceFx ?? 'none';
 
   return (
     <div className="panel">
@@ -166,6 +172,18 @@ export function AudioPanel() {
         onEnd={() => dragEnd(clip.id)}
         format={(v) => `${v.toFixed(1)}s`}
       />
+
+      <span className="field-label">Voice effect</span>
+      <ChipGrid
+        options={VOICE_FX}
+        value={curVoice}
+        onSelect={(k) => {
+          dragBegin();
+          setVoiceFx(k as VoiceFx);
+          dragEnd(clip.id);
+        }}
+      />
+      {curVoice !== 'none' && <Hint>Play the clip to hear the {VOICE_FX.find((v) => v.key === curVoice)?.label} effect.</Hint>}
     </div>
   );
 }
@@ -366,6 +384,16 @@ export function StickerPanel() {
               onBegin={dragBegin}
               onEnd={() => dragEnd(selected.id)}
               format={(v) => `${v.toFixed(1)}s`}
+            />
+            <span className="field-label">Animation</span>
+            <ChipGrid
+              options={STICKER_ANIMS}
+              value={selected.anim ?? 'none'}
+              onSelect={(k) => {
+                dragBegin();
+                update({ anim: k as StickerClip['anim'] });
+                dragEnd(selected.id);
+              }}
             />
             <Hint>Drag the sticker on the preview to move it.</Hint>
             <div className="panel-actions">
@@ -574,6 +602,100 @@ export function SpeedPanel() {
       <Hint>
         {speed < 0.5 ? 'Slow motion — great for B-roll and moments.' : speed > 1.5 ? 'Time-lapse speed.' : 'Normal speed.'}
       </Hint>
+    </div>
+  );
+}
+
+// ================= MOTION (camera moves + per-clip effects) =================
+
+export function MotionPanel() {
+  const clip = useSelClip();
+  const setMotion = useApp((s) => s.setMotion);
+  const toggleClipFx = useApp((s) => s.toggleClipFx);
+  const setFxAmount = useApp((s) => s.setFxAmount);
+  const clearClipFx = useApp((s) => s.clearClipFx);
+  const dragBegin = useApp((s) => s.dragBegin);
+  const dragEnd = useApp((s) => s.dragEnd);
+
+  const mc = clip && (clip.kind === 'video' || clip.kind === 'image') ? (clip as MediaClip) : null;
+
+  if (!mc) {
+    return (
+      <div className="panel">
+        <Hint>Select a video or image clip to add camera motion and effects.</Hint>
+      </div>
+    );
+  }
+
+  const curMotion = mc.motion ?? 'none';
+  const fxList = mc.fx ?? [];
+  const tap = (fn: () => void) => {
+    dragBegin();
+    fn();
+    dragEnd(mc.id);
+  };
+
+  return (
+    <div className="panel">
+      <span className="field-label">Camera motion</span>
+      <div className="fx-grid">
+        {MOTIONS.map((m) => (
+          <button
+            key={m.key}
+            type="button"
+            className={`fx-card${curMotion === m.key ? ' active' : ''}`}
+            onClick={() => tap(() => setMotion(m.key as NonNullable<MediaClip['motion']>))}
+          >
+            <span className="fx-icon">{m.icon}</span>
+            <span className="fx-label">{m.label}</span>
+          </button>
+        ))}
+      </div>
+
+      <span className="field-label">Effects &amp; particles</span>
+      <div className="fx-grid">
+        {VIDEO_FX.map((f) => {
+          const on = fxList.find((x) => x.key === f.key);
+          return (
+            <button
+              key={f.key}
+              type="button"
+              className={`fx-card${on ? ' active' : ''}`}
+              onClick={() => tap(() => toggleClipFx(f.key))}
+            >
+              <span className="fx-icon">{f.icon}</span>
+              <span className="fx-label">{f.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {fxList.length > 0 && (
+        <>
+          <span className="field-label">Intensity</span>
+          {fxList.map((f) => {
+            const def = VIDEO_FX.find((v) => v.key === f.key);
+            return (
+              <Slider
+                key={f.key}
+                label={def?.label ?? f.key}
+                value={f.amount}
+                min={0.05}
+                max={1}
+                step={0.01}
+                onChange={(v) => setFxAmount(f.key, v)}
+                onBegin={dragBegin}
+                onEnd={() => dragEnd(mc.id)}
+                format={(v) => `${Math.round(v * 100)}%`}
+              />
+            );
+          })}
+          <div className="panel-actions">
+            <ActionBtn icon="trash" label="Clear all effects" onClick={clearClipFx} danger />
+          </div>
+        </>
+      )}
+      <Hint>Effects apply to this clip only — scrub or play to preview them.</Hint>
     </div>
   );
 }

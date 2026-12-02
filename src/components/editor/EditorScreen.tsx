@@ -14,6 +14,7 @@ import {
   EditPanel,
   EffectsPanel,
   FilterPanel,
+  MotionPanel,
   SpeedPanel,
   StickerPanel,
   TextPanel,
@@ -27,6 +28,7 @@ const TABS: { key: TabKey; icon: IconName; label: string }[] = [
   { key: 'text', icon: 'text', label: 'Text' },
   { key: 'stickers', icon: 'sticker', label: 'Stickers' },
   { key: 'filters', icon: 'filter', label: 'Filters' },
+  { key: 'motion', icon: 'sparkle', label: 'Motion & FX' },
   { key: 'speed', icon: 'speed', label: 'Speed' },
   { key: 'transitions', icon: 'transition', label: 'Transition' },
   { key: 'canvas', icon: 'canvas', label: 'Canvas' },
@@ -45,6 +47,8 @@ function PanelFor({ tab }: { tab: TabKey }) {
       return <StickerPanel />;
     case 'filters':
       return <FilterPanel />;
+    case 'motion':
+      return <MotionPanel />;
     case 'speed':
       return <SpeedPanel />;
     case 'transitions':
@@ -227,7 +231,7 @@ export function EditorScreen() {
       </div>
 
       {tab && activeTab && (
-        <Sheet title={activeTab.label} onClose={() => openTab(null)} tall={tab === 'text' || tab === 'filters' || tab === 'stickers'}>
+        <Sheet title={activeTab.label} onClose={() => openTab(null)} tall={tab === 'text' || tab === 'filters' || tab === 'stickers' || tab === 'motion' || tab === 'effects'}>
           <PanelFor tab={tab} />
         </Sheet>
       )}

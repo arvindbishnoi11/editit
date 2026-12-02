@@ -1487,6 +1487,55 @@ input[type='range']::-moz-range-thumb {
   font-size: 14px;
 }
 
+/* effect / motion cards */
+.fx-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 6px 0 12px;
+}
+
+.fx-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 4px 8px;
+  color: var(--txt);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  min-height: 64px;
+  transition: border-color 0.12s, background 0.12s, transform 0.08s;
+}
+
+.fx-card:active {
+  transform: scale(0.95);
+}
+
+.fx-card.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(25, 229, 160, 0.1);
+  box-shadow: 0 0 0 1px rgba(25, 229, 160, 0.35) inset;
+}
+
+.fx-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.fx-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .row-2 {
   display: flex;
   gap: 10px;

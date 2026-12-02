@@ -115,6 +115,82 @@ export const TRANSITIONS: { key: string; label: string }[] = [
   { key: 'zoom', label: 'Zoom' },
   { key: 'wipe', label: 'Wipe' },
   { key: 'blur', label: 'Blur' },
+  { key: 'circle', label: 'Iris' },
+  { key: 'spin', label: 'Spin' },
+  { key: 'bounce', label: 'Bounce' },
+  { key: 'glitch', label: 'Glitch' },
+];
+
+// ---------- video effects (per clip) ----------
+
+export interface VideoFxDef {
+  key: string;
+  label: string;
+  icon: string; // emoji shown on the card
+  kind: 'post' | 'particle' | 'mod';
+}
+
+export const VIDEO_FX: VideoFxDef[] = [
+  // post-processing (frame is re-composited)
+  { key: 'glitch', label: 'Glitch', icon: '👾', kind: 'post' },
+  { key: 'vhs', label: 'Retro VHS', icon: '📼', kind: 'post' },
+  { key: 'oldFilm', label: 'Old Film', icon: '🎞️', kind: 'post' },
+  // motion-style modifiers (cheap per-frame transforms/filters)
+  { key: 'zoomPulse', label: 'Zoom Pulse', icon: '🔎', kind: 'mod' },
+  { key: 'heartbeat', label: 'Heartbeat', icon: '💓', kind: 'mod' },
+  { key: 'wobble', label: 'Wobble', icon: '🌊', kind: 'mod' },
+  { key: 'hueCycle', label: 'Rainbow', icon: '🌈', kind: 'mod' },
+  { key: 'flash', label: 'Flash', icon: '⚡', kind: 'mod' },
+  { key: 'blurPulse', label: 'Blur Pulse', icon: '🌫️', kind: 'mod' },
+  { key: 'camShake', label: 'Cam Shake', icon: '📳', kind: 'mod' },
+  // deterministic particle / light overlays
+  { key: 'snow', label: 'Snow', icon: '❄️', kind: 'particle' },
+  { key: 'rain', label: 'Rain', icon: '🌧️', kind: 'particle' },
+  { key: 'sparkle', label: 'Sparkle', icon: '✨', kind: 'particle' },
+  { key: 'confetti', label: 'Confetti', icon: '🎊', kind: 'particle' },
+  { key: 'hearts', label: 'Hearts', icon: '💕', kind: 'particle' },
+  { key: 'bubbles', label: 'Bubbles', icon: '🫧', kind: 'particle' },
+  { key: 'embers', label: 'Fire Embers', icon: '🔥', kind: 'particle' },
+  { key: 'bokeh', label: 'Bokeh', icon: '🔮', kind: 'particle' },
+  { key: 'starfield', label: 'Starfield', icon: '🌠', kind: 'particle' },
+  { key: 'lightLeak', label: 'Light Leak', icon: '🌅', kind: 'particle' },
+  { key: 'lensFlare', label: 'Lens Flare', icon: '☀️', kind: 'particle' },
+];
+
+export const POST_FX_KEYS = VIDEO_FX.filter((f) => f.kind === 'post').map((f) => f.key);
+export const PARTICLE_FX_KEYS = VIDEO_FX.filter((f) => f.kind === 'particle').map((f) => f.key);
+
+// ---------- camera motion ----------
+
+export const MOTIONS: { key: string; label: string; icon: string }[] = [
+  { key: 'none', label: 'None', icon: '⏹' },
+  { key: 'zoomIn', label: 'Zoom In', icon: '🔍' },
+  { key: 'zoomOut', label: 'Zoom Out', icon: '🔭' },
+  { key: 'kenBurns', label: 'Ken Burns', icon: '🎥' },
+  { key: 'panLeft', label: 'Pan Left', icon: '◀️' },
+  { key: 'panRight', label: 'Pan Right', icon: '▶️' },
+  { key: 'panUp', label: 'Pan Up', icon: '🔼' },
+  { key: 'panDown', label: 'Pan Down', icon: '🔽' },
+];
+
+// ---------- voice effects ----------
+
+export const VOICE_FX: { key: string; label: string }[] = [
+  { key: 'none', label: 'Original' },
+  { key: 'echo', label: 'Echo' },
+  { key: 'space', label: 'Space' },
+  { key: 'robot', label: 'Robot' },
+];
+
+// ---------- sticker animations ----------
+
+export const STICKER_ANIMS: { key: string; label: string }[] = [
+  { key: 'none', label: 'None' },
+  { key: 'bounce', label: 'Bounce' },
+  { key: 'pulse', label: 'Pulse' },
+  { key: 'spin', label: 'Spin' },
+  { key: 'float', label: 'Float' },
+  { key: 'shake', label: 'Shake' },
 ];
 
 // ---------- text ----------
@@ -137,8 +213,12 @@ export const TEXT_ANIMS: { key: string; label: string }[] = [
   { key: 'fade', label: 'Fade' },
   { key: 'rise', label: 'Rise' },
   { key: 'pop', label: 'Pop' },
+  { key: 'bounce', label: 'Bounce' },
   { key: 'type', label: 'Typewriter' },
   { key: 'slide', label: 'Slide' },
+  { key: 'swing', label: 'Swing' },
+  { key: 'roll', label: 'Roll' },
+  { key: 'glitch', label: 'Glitch' },
 ];
 
 export const TEXT_COLORS = [
