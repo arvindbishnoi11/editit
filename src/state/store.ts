@@ -26,6 +26,7 @@ import type {
 } from '../lib/types';
 import * as db from '../lib/db';
 import { collectAssetIds, emptyProject, engine } from '../engine/media';
+import { generateDemoMedia } from '../engine/demo';
 import { playback } from '../engine/playback';
 import { renderFrame } from '../engine/render';
 import { isExporting } from '../engine/exporter';
@@ -292,6 +293,7 @@ export interface AppState {
     patch: Partial<Pick<StickerClip, 'emoji' | 'size' | 'x' | 'y' | 'rotation' | 'len' | 'anim' | 'opacity'>>
   ) => void;
 
+  createDemoProject: () => Promise<void>;
   duplicateSelected: () => void;
   splitAllAtPlayhead: () => void;
   freezeFrame: () => void;
@@ -1367,6 +1369,72 @@ export const useApp = create<AppState>()(
         /* ignore */
       }
       if (b) vibrate(10);
+    },
+
+    async createDemoProject() {
+      if (get().importing) return;
+      get().newProject();
+      set((s) => {
+        s.sheet = null;
+        if (s.project) s.project.name = 'Demo project';
+      });
+      get().toast('Making your demo — video, music & art…', 'info');
+      try {
+        const media = await generateDemoMedia();
+        await get().importFiles([media.video, media.still, media.music]);
+        commit(get, set, (p) => {
+          const vt = p.tracks.find((t) => t.kind === 'video');
+          if (vt) {
+            const clips = vt.clips.filter((c) => c.kind === 'video' || c.kind === 'image') as MediaClip[];
+            if (clips.length >= 2) {
+              const [c0, c1] = clips;
+              c0.motion = 'kenBurns';
+              c0.fx = [
+                { key: 'sparkle', amount: 0.7 },
+                { key: 'lightLeak', amount: 0.5 },
+              ];
+              c0.filter = { preset: 'vivid', intensity: 0.8, params: {} };
+              c1.filter = { preset: 'cinema', intensity: 0.75, params: {} };
+              c1.transition = { type: 'glitch', duration: 0.5 };
+              if (c1.kind === 'image') c1.out = 4;
+            }
+          }
+          const trk = ensureTrack(p, 'text');
+          trk.clips.push({
+            id: uid('clip'),
+            kind: 'text',
+            text: 'Demo Mode ✨',
+            start: 0.5,
+            len: 3.2,
+            x: 0,
+            y: -0.55,
+            volume: 1,
+            muted: false,
+            style: { ...DEFAULT_TEXT_STYLE, color: '#19E5A0' },
+            anim: 'pop',
+          });
+          const strk = ensureTrack(p, 'sticker');
+          strk.clips.push({
+            id: uid('clip'),
+            kind: 'sticker',
+            emoji: '🎬',
+            start: 1.4,
+            len: 3.5,
+            x: 0.55,
+            y: 0.45,
+            size: 14,
+            rotation: -12,
+            volume: 1,
+            muted: false,
+            anim: 'float',
+          });
+          p.effects = { vignette: 0.35, grain: 0.15, shake: 0, glow: 0.2 };
+        });
+        get().toast('Demo ready 🎉 Press play!', 'ok');
+        vibrate(12);
+      } catch (e) {
+        get().toast(`Demo failed: ${e instanceof Error ? e.message : 'browser not supported'}`, 'error');
+      }
     },
 
     duplicateSelected() {

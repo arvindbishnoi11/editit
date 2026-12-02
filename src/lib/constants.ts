@@ -155,6 +155,9 @@ export const VIDEO_FX: VideoFxDef[] = [
   { key: 'starfield', label: 'Starfield', icon: '🌠', kind: 'particle' },
   { key: 'lightLeak', label: 'Light Leak', icon: '🌅', kind: 'particle' },
   { key: 'lensFlare', label: 'Lens Flare', icon: '☀️', kind: 'particle' },
+  { key: 'fireworks', label: 'Fireworks', icon: '🎆', kind: 'particle' },
+  { key: 'rainbow', label: 'Rainbow', icon: '🌈', kind: 'particle' },
+  { key: 'matrix', label: 'Matrix Code', icon: '🟩', kind: 'particle' },
 ];
 
 export const POST_FX_KEYS = VIDEO_FX.filter((f) => f.kind === 'post').map((f) => f.key);

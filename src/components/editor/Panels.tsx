@@ -21,6 +21,15 @@ import {
 } from '../../lib/constants';
 import { Icon } from '../Icons';
 import { ActionBtn, ChipGrid, ColorRow, Hint, Segmented, Slider, ToggleRow } from '../common/Controls';
+import {
+  PreviewCanvas,
+  fxPreviewDraw,
+  motionPreviewDraw,
+  stickerAnimPreviewDraw,
+  textAnimPreviewDraw,
+  transitionPreviewDraw,
+  voiceFxPreviewDraw,
+} from '../common/PreviewCanvas';
 import type { AudioClip, Clip, MediaClip, StickerClip, TextClip, TextStyle, TransitionType, VoiceFx } from '../../lib/types';
 
 function useSelClip(): Clip | null {
@@ -345,15 +354,28 @@ export function AudioPanel() {
       </div>
 
       <span className="field-label">Voice effect</span>
-      <ChipGrid
-        options={VOICE_FX}
-        value={curVoice}
-        onSelect={(k) => {
-          dragBegin();
-          setVoiceFx(k as VoiceFx);
-          dragEnd(clip.id);
-        }}
-      />
+      <div className="fx-grid">
+        {VOICE_FX.map((v) => (
+          <button
+            key={v.key}
+            type="button"
+            className={`fx-card${curVoice === v.key ? ' active' : ''}`}
+            onClick={() => {
+              dragBegin();
+              setVoiceFx(v.key as VoiceFx);
+              dragEnd(clip.id);
+            }}
+          >
+            <PreviewCanvas
+              w={64}
+              h={30}
+              className="fx-pv"
+              draw={(ctx, cw, ch, t) => voiceFxPreviewDraw(ctx, cw, ch, t, v.key)}
+            />
+            <span className="fx-label">{v.label}</span>
+          </button>
+        ))}
+      </div>
       {curVoice !== 'none' && <Hint>Play the clip to hear the {VOICE_FX.find((v) => v.key === curVoice)?.label} effect.</Hint>}
 
       <span className="field-label">Equalizer</span>
@@ -552,11 +574,24 @@ export function TextPanel() {
       />
 
       <span className="field-label">Animation</span>
-      <ChipGrid
-        options={TEXT_ANIMS}
-        value={tc.anim}
-        onSelect={(k) => tap(() => update({ anim: k as TextClip['anim'] }))}
-      />
+      <div className="fx-grid">
+        {TEXT_ANIMS.map((a) => (
+          <button
+            key={a.key}
+            type="button"
+            className={`fx-card${tc.anim === a.key ? ' active' : ''}`}
+            onClick={() => tap(() => update({ anim: a.key as TextClip['anim'] }))}
+          >
+            <PreviewCanvas
+              w={64}
+              h={34}
+              className="fx-pv"
+              draw={(ctx, cw, ch, t) => textAnimPreviewDraw(ctx, cw, ch, t, a.key)}
+            />
+            <span className="fx-label">{a.label}</span>
+          </button>
+        ))}
+      </div>
 
       <span className="field-label">Advanced</span>
       <Slider
@@ -702,15 +737,28 @@ export function StickerPanel() {
               format={(v) => `${Math.round(v * 100)}%`}
             />
             <span className="field-label">Animation</span>
-            <ChipGrid
-              options={STICKER_ANIMS}
-              value={selected.anim ?? 'none'}
-              onSelect={(k) => {
-                dragBegin();
-                update({ anim: k as StickerClip['anim'] });
-                dragEnd(selected.id);
-              }}
-            />
+            <div className="fx-grid">
+              {STICKER_ANIMS.map((a) => (
+                <button
+                  key={a.key}
+                  type="button"
+                  className={`fx-card${(selected.anim ?? 'none') === a.key ? ' active' : ''}`}
+                  onClick={() => {
+                    dragBegin();
+                    update({ anim: a.key as StickerClip['anim'] });
+                    dragEnd(selected.id);
+                  }}
+                >
+                  <PreviewCanvas
+                    w={48}
+                    h={40}
+                    className="fx-pv"
+                    draw={(ctx, cw, ch, t) => stickerAnimPreviewDraw(ctx, cw, ch, t, a.key)}
+                  />
+                  <span className="fx-label">{a.label}</span>
+                </button>
+              ))}
+            </div>
             <Hint>Drag the sticker on the preview to move it.</Hint>
             <div className="panel-actions">
               <ActionBtn icon="trash" label="Delete" onClick={deleteSelected} danger />
@@ -1036,7 +1084,12 @@ export function MotionPanel() {
             className={`fx-card${curMotion === m.key ? ' active' : ''}`}
             onClick={() => tap(() => setMotion(m.key as NonNullable<MediaClip['motion']>))}
           >
-            <span className="fx-icon">{m.icon}</span>
+            <PreviewCanvas
+              w={64}
+              h={40}
+              className="fx-pv"
+              draw={(ctx, cw, ch, t) => motionPreviewDraw(ctx, cw, ch, t, m.key)}
+            />
             <span className="fx-label">{m.label}</span>
           </button>
         ))}
@@ -1053,7 +1106,12 @@ export function MotionPanel() {
               className={`fx-card${on ? ' active' : ''}`}
               onClick={() => tap(() => toggleClipFx(f.key))}
             >
-              <span className="fx-icon">{f.icon}</span>
+              <PreviewCanvas
+                w={64}
+                h={40}
+                className="fx-pv"
+                draw={(ctx, cw, ch, t) => fxPreviewDraw(ctx, cw, ch, t, f.key)}
+              />
               <span className="fx-label">{f.label}</span>
             </button>
           );
@@ -1138,15 +1196,21 @@ export function TransitionPanel() {
 
   return (
     <div className="panel">
-      <div className="chip-grid">
+      <div className="fx-grid">
         {TRANSITIONS.map((t) => (
           <button
             key={t.key}
             type="button"
-            className={`chip${((cur?.type ?? 'none') === t.key && t.key !== 'none') || (t.key === 'none' && !cur) ? ' active' : ''}`}
+            className={`fx-card${((cur?.type ?? 'none') === t.key && t.key !== 'none') || (t.key === 'none' && !cur) ? ' active' : ''}`}
             onClick={() => tap(() => setTransition(t.key as TransitionType))}
           >
-            {t.label}
+            <PreviewCanvas
+              w={64}
+              h={40}
+              className="fx-pv"
+              draw={(ctx, cw, ch, tt) => transitionPreviewDraw(ctx, cw, ch, tt, t.key)}
+            />
+            <span className="fx-label">{t.label}</span>
           </button>
         ))}
       </div>

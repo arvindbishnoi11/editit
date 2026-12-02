@@ -12,6 +12,7 @@ export function HomeScreen() {
   const exports = useApp((s) => s.exports);
   const canInstall = useApp((s) => s.canInstall);
   const newProject = useApp((s) => s.newProject);
+  const createDemoProject = useApp((s) => s.createDemoProject);
   const openProject = useApp((s) => s.openProject);
   const deleteProject = useApp((s) => s.deleteProject);
   const renameProject = useApp((s) => s.renameProject);
@@ -90,6 +91,17 @@ export function HomeScreen() {
         <span className="new-project-text">
           <strong>New project</strong>
           <small>Videos, photos & music — edit like a pro</small>
+        </span>
+        <Icon name="back" size={20} className="rot180" />
+      </button>
+
+      <button className="new-project demo" onClick={() => void createDemoProject()}>
+        <span className="new-project-icon demo-icon" aria-hidden>
+          🎬
+        </span>
+        <span className="new-project-text">
+          <strong>Try demo project</strong>
+          <small>Auto-generated video, music & effects — instant fun</small>
         </span>
         <Icon name="back" size={20} className="rot180" />
       </button>

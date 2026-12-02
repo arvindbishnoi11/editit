@@ -2171,3 +2171,35 @@ input[type='range']::-moz-range-thumb {
   gap: 6px;
   margin: 0;
 }
+
+/* ---- live effect preview canvases (GIF-style) ---- */
+.fx-card .fx-pv {
+  border-radius: 7px;
+  background: #05070c;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.fx-card {
+  min-height: 78px;
+  padding: 7px 4px 7px;
+  gap: 5px;
+}
+
+/* ---- demo project button ---- */
+.new-project.demo {
+  margin-top: 10px;
+  background: linear-gradient(135deg, rgba(25, 229, 160, 0.12), rgba(15, 162, 255, 0.12));
+  border-color: rgba(25, 229, 160, 0.35);
+}
+
+.new-project.demo:active {
+  transform: scale(0.98);
+}
+
+.demo-icon {
+  background: linear-gradient(135deg, #19e5a0, #0fa2ff);
+  font-size: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

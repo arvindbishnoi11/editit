@@ -628,6 +628,86 @@ export function drawFxOverlay(
       ctx.restore();
       break;
     }
+    case 'fireworks': {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const period = 1.5;
+      for (let b = 0; b < 2; b++) {
+        const tt = t + b * 0.75;
+        const burstIdx = Math.floor(tt / period);
+        const p = (tt % period) / period;
+        const bx = W * (0.15 + rnd(burstIdx, seed + b) * 0.7);
+        const by = H * (0.1 + rnd(burstIdx, seed + b + 31) * 0.45);
+        const hue = Math.floor(rnd(burstIdx, seed + b + 77) * 360);
+        const n = 24;
+        const reach = Math.min(W, H) * 0.36;
+        for (let i = 0; i < n; i++) {
+          const ang = (i / n) * Math.PI * 2 + rnd(i, seed + b) * 0.5;
+          const dist = reach * (1 - Math.pow(1 - p, 3));
+          const px = bx + Math.cos(ang) * dist;
+          const py = by + Math.sin(ang) * dist + p * p * H * 0.07;
+          const alpha = Math.max(0, 1 - p) * 0.9 * a;
+          ctx.fillStyle = `hsla(${(hue + i * 5) % 360}, 92%, 66%, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(0.6, Math.min(W, H) * 0.007 * (1 - p * 0.6)), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (p < 0.14) {
+          const fr = Math.min(W, H) * 0.22;
+          const g = ctx.createRadialGradient(bx, by, 0, bx, by, fr);
+          g.addColorStop(0, `rgba(255,255,225,${(0.55 * (1 - p / 0.14) * a).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(255,255,225,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(bx, by, fr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+      break;
+    }
+    case 'rainbow': {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const cols = ['#ff5470', '#ff9f1c', '#ffd166', '#9be564', '#19e5a0', '#0fa2ff', '#b388ff'];
+      const bandH = (H / cols.length) * 1.6;
+      ctx.globalAlpha = 0.3 * a;
+      for (let i = 0; i < cols.length; i++) {
+        const y = (((i / cols.length + t * 0.05) % 1.3) - 0.15) * H;
+        const g = ctx.createLinearGradient(0, y, 0, y + bandH);
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(0.5, cols[i]);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, y, W, bandH);
+      }
+      ctx.restore();
+      break;
+    }
+    case 'matrix': {
+      ctx.save();
+      const cw = Math.max(8, H * 0.05);
+      const cols = Math.max(4, Math.floor(W / cw));
+      ctx.font = `${Math.floor(cw * 0.95)}px ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      const step = Math.floor(t * 7);
+      for (let i = 0; i < cols; i++) {
+        const speed = H * (0.3 + rnd(i, seed + 3) * 0.55);
+        const head = ((t * speed + rnd(i, seed) * H * 4) % (H * 1.7)) - H * 0.35;
+        const len = 9;
+        for (let k = 0; k < len; k++) {
+          const y = head - k * cw * 1.15;
+          if (y < -cw || y > H + cw) continue;
+          const ch = String.fromCharCode(0x30a0 + Math.floor(rnd(i * 31 + k, step + seed) * 96));
+          const alpha = Math.max(0, 1 - k / len) * 0.85 * a;
+          ctx.fillStyle = k === 0 ? `rgba(225,255,225,${alpha.toFixed(3)})` : `rgba(35,225,95,${alpha.toFixed(3)})`;
+          ctx.fillText(ch, i * cw + cw / 2, y);
+        }
+      }
+      ctx.restore();
+      break;
+    }
     default:
       break;
   }
