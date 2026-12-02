@@ -13,3 +13,5 @@ android/build
 android/app/build
 android/app/src/main/assets/public
 android/captures.out
+# local build artifacts (APKs are published via GitHub Releases)
+releases/
