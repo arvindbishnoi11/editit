@@ -242,5 +242,60 @@ useApp.setState({ selectedClipId: stkId });
 useApp.getState().updateSelectedSticker({ opacity: 0.5 });
 check('sticker opacity set', approx((clip(stkId) as { opacity?: number }).opacity ?? 0, 0.5));
 
+// ---- duplicate / split-all / apply-to-all / track flags / guides ----
+const vtCountBefore = VT().length;
+useApp.setState({ selectedClipId: VT()[0].id });
+useApp.getState().duplicateSelected();
+check('duplicate adds a clip', VT().length === vtCountBefore + 1);
+const dupSel = useApp.getState().selectedClipId;
+check('duplicate selected + video track contiguous', !!dupSel && VT().some((c) => c.id === dupSel) && approx(VT()[0].start, 0));
+
+playback.time = VT()[0].start + clipLen(VT()[0]) / 2;
+const beforeSplit = P().tracks.reduce((n, t) => n + t.clips.length, 0);
+useApp.getState().splitAllAtPlayhead();
+const afterSplit = P().tracks.reduce((n, t) => n + t.clips.length, 0);
+check('split all added clips', afterSplit > beforeSplit);
+
+useApp.setState({ selectedClipId: VT()[0].id });
+useApp.getState().setFilterPreset('noir');
+useApp.getState().applyFilterToAll();
+check('filter applied to all clips', VT().every((c) => c.filter?.preset === 'noir'));
+
+useApp.setState({ selectedClipId: VT()[1].id });
+useApp.getState().setSpeed(2);
+useApp.getState().applySpeedToAll();
+check('speed applied to all clips', VT().every((c) => c.speed === 2));
+useApp.setState({ selectedClipId: VT()[1].id });
+useApp.getState().setSpeed(1);
+useApp.getState().applySpeedToAll();
+check('speed reset to 1 for all', VT().every((c) => c.speed === 1));
+
+useApp.setState({ selectedClipId: VT()[0].id });
+useApp.getState().setMotion('zoomIn');
+useApp.getState().toggleClipFx('snow');
+useApp.getState().applyMotionFxToAll();
+check('motion applied to all clips', VT().every((c) => c.motion === 'zoomIn'));
+check('fx applied to all clips', VT().every((c) => (c.fx?.length ?? 0) === 1 && c.fx![0].key === 'snow'));
+
+useApp.getState().setOpacity(0.4);
+useApp.getState().resetClipCustom();
+check('reset custom clears opacity', (clip(VT()[0].id) as MediaClip).opacity === undefined);
+
+const vidTrack = P().tracks.find((t) => t.kind === 'video')!;
+useApp.getState().toggleTrackMute(vidTrack.id);
+check('track muted', P().tracks.find((t) => t.id === vidTrack.id)?.muted === true);
+useApp.getState().toggleTrackLock(vidTrack.id);
+check('track locked', P().tracks.find((t) => t.id === vidTrack.id)?.locked === true);
+useApp.getState().toggleTrackMute(vidTrack.id);
+useApp.getState().toggleTrackLock(vidTrack.id);
+
+useApp.getState().setEffect('grain', 0.7);
+useApp.getState().resetGlobalEffects();
+check('global effects reset', P().effects.grain === 0 && P().effects.vignette === 0);
+
+useApp.getState().setGuides('thirds');
+check('guides set', useApp.getState().guides === 'thirds');
+useApp.getState().setGuides('none');
+
 console.log(failures === 0 ? '\nALL SMOKE TESTS PASSED' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

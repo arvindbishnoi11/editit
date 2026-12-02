@@ -21,7 +21,7 @@ import {
 } from '../../lib/constants';
 import { Icon } from '../Icons';
 import { ActionBtn, ChipGrid, ColorRow, Hint, Segmented, Slider, ToggleRow } from '../common/Controls';
-import type { AudioClip, Clip, MediaClip, StickerClip, TextClip, TransitionType, VoiceFx } from '../../lib/types';
+import type { AudioClip, Clip, MediaClip, StickerClip, TextClip, TextStyle, TransitionType, VoiceFx } from '../../lib/types';
 
 function useSelClip(): Clip | null {
   const project = useApp((s) => s.project);
@@ -44,6 +44,13 @@ function clipOpacity(c: Clip): number {
 export function EditPanel() {
   const clip = useSelClip();
   const project = useApp((s) => s.project);
+  const duplicateSelected = useApp((s) => s.duplicateSelected);
+  const splitAllAtPlayhead = useApp((s) => s.splitAllAtPlayhead);
+  const freezeFrame = useApp((s) => s.freezeFrame);
+  const resetClipCustom = useApp((s) => s.resetClipCustom);
+  const setCoverFromFrame = useApp((s) => s.setCoverFromFrame);
+  const haptics = useApp((s) => s.haptics);
+  const setHaptics = useApp((s) => s.setHaptics);
   const setOpacity = useApp((s) => s.setOpacity);
   const setBlend = useApp((s) => s.setBlend);
   const setReframe = useApp((s) => s.setReframe);
@@ -86,6 +93,11 @@ export function EditPanel() {
           <ActionBtn icon="undo" label="Undo" onClick={undo} disabled={!canUndo} />
           <ActionBtn icon="redo" label="Redo" onClick={redo} disabled={!canRedo} />
         </div>
+        <div className="panel-actions">
+          <ActionBtn icon="photo" label="Set cover from frame" onClick={() => void setCoverFromFrame()} />
+          <ActionBtn icon="scissors" label="Split all at playhead" onClick={splitAllAtPlayhead} />
+        </div>
+        <ToggleRow label="Haptic feedback" value={haptics} onChange={(v) => setHaptics(v)} />
       </div>
     );
   }
@@ -115,6 +127,11 @@ export function EditPanel() {
         {clip.kind === 'text' && <ActionBtn icon="edit" label="Style text" onClick={() => openTab('text')} primary />}
         {clip.kind === 'text' && <ActionBtn icon="speed" label="Duration" onClick={() => openTab('text')} />}
         {clip.kind === 'sticker' && <ActionBtn icon="speed" label="Size" onClick={() => openTab('stickers')} />}
+        <ActionBtn icon="copy" label="Duplicate" onClick={duplicateSelected} />
+        {clip.kind === 'video' && <ActionBtn icon="photo" label="Freeze frame" onClick={freezeFrame} />}
+        {(clip.kind === 'video' || clip.kind === 'image') && (
+          <ActionBtn icon="reset" label="Reset custom" onClick={resetClipCustom} />
+        )}
       </div>
 
       <span className="field-label">Opacity</span>
@@ -221,6 +238,11 @@ export function AudioPanel() {
 
   const isVideo = clip.kind === 'video';
   const curVoice = (clip as AudioClip | MediaClip).voiceFx ?? 'none';
+  const tapVolume = (v: number) => {
+    dragBegin();
+    setVolume(v);
+    dragEnd(clip.id);
+  };
 
   return (
     <div className="panel">
@@ -238,6 +260,18 @@ export function AudioPanel() {
       {isVideo && (
         <ToggleRow label="Original sound" value={!clip.muted} onChange={(v) => setMuted(!v)} />
       )}
+      <div className="chip-grid">
+        {[0, 0.5, 1, 1.5, 2].map((v) => (
+          <button
+            key={v}
+            type="button"
+            className={`chip${Math.abs(clip.volume - v) < 0.005 ? ' active' : ''}`}
+            onClick={() => tapVolume(v)}
+          >
+            {v === 0 ? 'Mute' : `${Math.round(v * 100)}%`}
+          </button>
+        ))}
+      </div>
       <Slider
         label="Fade in"
         value={clip.fadeIn ?? 0}
@@ -301,6 +335,15 @@ export function AudioPanel() {
 }
 
 // ================= TEXT =================
+
+const TEXT_PRESETS: { key: string; label: string; style: Partial<TextStyle>; anim: TextClip['anim'] }[] = [
+  { key: 'classic', label: 'Classic', style: { color: '#FFFFFF', bg: 'none', bold: true, italic: false, shadow: true, outline: false, size: 7 }, anim: 'rise' },
+  { key: 'neon', label: 'Neon', style: { color: '#19E5A0', bg: 'none', bold: true, shadow: true, outline: false, size: 8 }, anim: 'pop' },
+  { key: 'cinema', label: 'Cinema', style: { color: '#FFFFFF', bg: 'solid', bgColor: '#000000', bold: false, shadow: false, outline: false, size: 5.5 }, anim: 'fade' },
+  { key: 'minimal', label: 'Minimal', style: { color: '#FFFFFF', bg: 'none', bold: false, italic: false, shadow: false, outline: false, size: 4.5 }, anim: 'fade' },
+  { key: 'pop', label: 'Pop', style: { color: '#FF5470', bg: 'none', bold: true, shadow: true, outline: false, size: 9 }, anim: 'bounce' },
+  { key: 'retro', label: 'Retro', style: { color: '#FFD166', bg: 'box', bgColor: '#3A1040', bold: true, shadow: false, outline: true, size: 7.5 }, anim: 'swing' },
+];
 
 export function TextPanel() {
   const clip = useSelClip();
@@ -428,6 +471,16 @@ export function TextPanel() {
           </button>
         </div>
       </div>
+
+      <span className="field-label">Style presets</span>
+      <ChipGrid
+        options={TEXT_PRESETS}
+        value={null}
+        onSelect={(k) => {
+          const preset = TEXT_PRESETS.find((x) => x.key === k);
+          if (preset) tap(() => update({ style: preset.style, anim: preset.anim }));
+        }}
+      />
 
       <span className="field-label">Animation</span>
       <ChipGrid
@@ -595,6 +648,7 @@ export function FilterPanel() {
   const setAdjust = useApp((s) => s.setFilterAdjust);
   const clearFilter = useApp((s) => s.clearFilter);
   const addCustomFilter = useApp((s) => s.addCustomFilter);
+  const applyFilterToAll = useApp((s) => s.applyFilterToAll);
   const applyCustomFilter = useApp((s) => s.applyCustomFilter);
   const deleteCustomFilter = useApp((s) => s.deleteCustomFilter);
   const dragBegin = useApp((s) => s.dragBegin);
@@ -770,6 +824,7 @@ export function FilterPanel() {
 
       <div className="panel-actions">
         <ActionBtn icon="reset" label="Reset filters" onClick={clearFilter} />
+        <ActionBtn icon="copy" label="Apply to all clips" onClick={applyFilterToAll} />
       </div>
     </div>
   );
@@ -782,6 +837,7 @@ const SPEED_CHIPS = [0.1, 0.2, 0.25, 0.33, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 5];
 export function SpeedPanel() {
   const clip = useSelClip();
   const setSpeed = useApp((s) => s.setSpeed);
+  const applySpeedToAll = useApp((s) => s.applySpeedToAll);
   const dragBegin = useApp((s) => s.dragBegin);
   const dragEnd = useApp((s) => s.dragEnd);
 
@@ -835,6 +891,9 @@ export function SpeedPanel() {
         onEnd={() => dragEnd(mc.id)}
         format={(v) => `${v.toFixed(2)}×`}
       />
+      <div className="panel-actions">
+        <ActionBtn icon="copy" label="Apply speed to all clips" onClick={applySpeedToAll} />
+      </div>
       <Hint>
         {speed < 0.5 ? 'Slow motion — great for B-roll and moments.' : speed > 1.5 ? 'Time-lapse speed.' : 'Normal speed.'}
       </Hint>
@@ -850,6 +909,7 @@ export function MotionPanel() {
   const toggleClipFx = useApp((s) => s.toggleClipFx);
   const setFxAmount = useApp((s) => s.setFxAmount);
   const clearClipFx = useApp((s) => s.clearClipFx);
+  const applyMotionFxToAll = useApp((s) => s.applyMotionFxToAll);
   const dragBegin = useApp((s) => s.dragBegin);
   const dragEnd = useApp((s) => s.dragEnd);
 
@@ -928,6 +988,9 @@ export function MotionPanel() {
           })}
           <div className="panel-actions">
             <ActionBtn icon="trash" label="Clear all effects" onClick={clearClipFx} danger />
+          </div>
+          <div className="panel-actions">
+            <ActionBtn icon="copy" label="Apply motion & FX to all" onClick={applyMotionFxToAll} />
           </div>
         </>
       )}
@@ -1017,6 +1080,8 @@ export function CanvasPanel() {
   const project = useApp((s) => s.project);
   const setRatio = useApp((s) => s.setRatio);
   const setBg = useApp((s) => s.setBg);
+  const guides = useApp((s) => s.guides);
+  const setGuides = useApp((s) => s.setGuides);
   if (!project) return null;
 
   return (
@@ -1059,6 +1124,18 @@ export function CanvasPanel() {
       {project.bg.type === 'color' && (
         <ColorRow colors={BG_COLORS} value={project.bg.color} onSelect={(c) => setBg('color', c)} allowCustom />
       )}
+
+      <span className="field-label">Composition guides (preview only)</span>
+      <Segmented
+        options={[
+          { key: 'none', label: 'Off' },
+          { key: 'thirds', label: 'Thirds' },
+          { key: 'safe', label: 'Safe area' },
+        ]}
+        value={guides}
+        onChange={(v) => setGuides(v as 'none' | 'thirds' | 'safe')}
+      />
+      <Hint>Guides help you frame shots — they never appear in the export.</Hint>
     </div>
   );
 }
@@ -1068,6 +1145,7 @@ export function CanvasPanel() {
 export function EffectsPanel() {
   const project = useApp((s) => s.project);
   const setEffect = useApp((s) => s.setEffect);
+  const resetGlobalEffects = useApp((s) => s.resetGlobalEffects);
   const dragBegin = useApp((s) => s.dragBegin);
   const dragEnd = useApp((s) => s.dragEnd);
   if (!project) return null;
@@ -1120,6 +1198,9 @@ export function EffectsPanel() {
         onEnd={dragEnd}
         format={(v) => `${Math.round(v * 100)}%`}
       />
+      <div className="panel-actions">
+        <ActionBtn icon="reset" label="Reset all global effects" onClick={resetGlobalEffects} />
+      </div>
     </div>
   );
 }

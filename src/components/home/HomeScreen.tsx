@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../state/store';
 import { Icon, LogoMark } from '../Icons';
 import { Sheet } from '../common/Controls';
@@ -25,6 +25,27 @@ export function HomeScreen() {
   const [viewExport, setViewExport] = useState<ExportItem | null>(null);
   const [exportUrl, setExportUrl] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ProjectMeta | null>(null);
+  const [query, setQuery] = useState('');
+  const [sortBy, setSortBy] = useState<'recent' | 'name' | 'long'>('recent');
+  const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null);
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let list = projects;
+    if (q) list = list.filter((p) => p.name.toLowerCase().includes(q));
+    if (sortBy === 'name') list = [...list].sort((a, b) => a.name.localeCompare(b.name));
+    else if (sortBy === 'long') list = [...list].sort((a, b) => b.duration - a.duration);
+    else list = [...list].sort((a, b) => b.updatedAt - a.updatedAt);
+    return list;
+  }, [projects, query, sortBy]);
+
+  useEffect(() => {
+    try {
+      navigator.storage?.estimate?.().then((e) => setStorage({ usage: e.usage ?? 0, quota: e.quota ?? 0 })).catch(() => undefined);
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
     let url: string | null = null;
@@ -77,15 +98,47 @@ export function HomeScreen() {
         <h2>
           <Icon name="folder" size={16} /> Projects
         </h2>
+        {projects.length > 0 && (
+          <div className="home-search-row">
+            <input
+              className="text-input"
+              placeholder="Search projects…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <div className="sort-chips">
+              {(
+                [
+                  { key: 'recent', label: 'Recent' },
+                  { key: 'name', label: 'A–Z' },
+                  { key: 'long', label: 'Longest' },
+                ] as const
+              ).map((o) => (
+                <button
+                  key={o.key}
+                  type="button"
+                  className={`chip mini${sortBy === o.key ? ' active' : ''}`}
+                  onClick={() => setSortBy(o.key)}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {projects.length === 0 ? (
           <div className="empty-state">
             <Icon name="film" size={34} />
             <p>No projects yet</p>
             <small>Tap “New project” to start editing</small>
           </div>
+        ) : shown.length === 0 ? (
+          <div className="empty-state small">
+            <p>No projects match “{query}”</p>
+          </div>
         ) : (
           <div className="project-grid">
-            {projects.map((p) => (
+            {shown.map((p) => (
               <div key={p.id} className="project-card" onClick={() => void openProject(p.id)}>
                 <div className="project-cover">
                   {p.cover ? (
@@ -151,7 +204,15 @@ export function HomeScreen() {
       </section>
 
       <footer className="home-foot">
-        editit v1.0 · open-web editing engine (Canvas + WebAudio + MediaRecorder) · works offline
+        editit v1.1 · open-web editing engine (Canvas + WebAudio + MediaRecorder) · works offline
+        {storage && storage.quota > 0 && (
+          <>
+            <br />
+            <span className="dim">
+              {fmtBytes(storage.usage)} of {fmtBytes(storage.quota)} device storage used
+            </span>
+          </>
+        )}
       </footer>
 
       {/* project menu */}

@@ -98,6 +98,11 @@ export function EditorScreen() {
         redo();
         return;
       }
+      if (meta && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        useApp.getState().duplicateSelected();
+        return;
+      }
       switch (e.key) {
         case ' ':
           e.preventDefault();

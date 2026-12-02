@@ -117,6 +117,13 @@ export async function getAssets(ids: string[]): Promise<Asset[]> {
   return out.filter((a): a is Asset => !!a);
 }
 
+/** every asset in the library, newest first */
+export async function getAllAssets(): Promise<Asset[]> {
+  const db = await openDB();
+  const all = await reqWrap(db.transaction('assets', 'readonly').objectStore('assets').getAll() as IDBRequest<Asset[]>);
+  return (all ?? []).sort((a, b) => b.createdAt - a.createdAt);
+}
+
 export async function putBlob(id: string, blob: Blob): Promise<void> {
   const db = await openDB();
   const t = db.transaction('blobs', 'readwrite');

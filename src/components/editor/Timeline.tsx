@@ -52,6 +52,8 @@ interface ClipViewProps {
   trackKind: TrackKind;
   pps: number;
   selected: boolean;
+  locked: boolean;
+  snapTargets: number[];
   onSelect: (id: string) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
@@ -59,7 +61,7 @@ interface ClipViewProps {
   onTrim: (edge: 'start' | 'end', orig: { start: number; in: number; out: number; len: number }, dt: number) => void;
 }
 
-function ClipView({ clip, trackKind, pps, selected, onSelect, onDragStart, onDragEnd, onMove, onTrim }: ClipViewProps) {
+function ClipView({ clip, trackKind, pps, selected, locked, snapTargets, onSelect, onDragStart, onDragEnd, onMove, onTrim }: ClipViewProps) {
   const drag = useRef<
     | null
     | {
@@ -78,6 +80,10 @@ function ClipView({ clip, trackKind, pps, selected, onSelect, onDragStart, onDra
     if (!e.isPrimary) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.stopPropagation();
+    if (locked) {
+      onSelect(clip.id);
+      return;
+    }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -106,8 +112,23 @@ function ClipView({ clip, trackKind, pps, selected, onSelect, onDragStart, onDra
       onDragStart();
     }
     const dt = (e.clientX - d.startX) / pps;
-    if (d.mode === 'move') onMove(Math.max(0, d.orig.start + dt));
-    else onTrim(d.mode, d.orig, dt);
+    if (d.mode === 'move') {
+      // magnetic snap: clip start jumps to nearby edges / playhead / zero
+      let target = d.orig.start + dt;
+      const thr = 8 / pps;
+      let best = target;
+      let bestDist = thr;
+      for (const cand of snapTargets) {
+        const dist = Math.abs(target - cand);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = cand;
+        }
+      }
+      onMove(Math.max(0, best));
+    } else {
+      onTrim(d.mode, d.orig, dt);
+    }
   };
 
   const up = () => {
@@ -163,7 +184,7 @@ function ClipView({ clip, trackKind, pps, selected, onSelect, onDragStart, onDra
 
   return (
     <div
-      className={`tl-clip${selected ? ' selected' : ''} tk-${clip.kind}`}
+      className={`tl-clip${selected ? ' selected' : ''}${locked ? ' locked' : ''} tk-${clip.kind}`}
       style={{ left: clip.start * pps, width, height }}
       onPointerDown={down}
       onPointerMove={move}
@@ -171,13 +192,28 @@ function ClipView({ clip, trackKind, pps, selected, onSelect, onDragStart, onDra
       onPointerCancel={up}
     >
       {content}
-      {selected && (
+      {width > 46 && <span className="clip-len">{fmtDuration(len)}</span>}
+      {hasCustom((clip as MediaClip)) && <span className="fx-dot" aria-hidden>✦</span>}
+      {selected && !locked && (
         <>
           <div className="tl-handle start" data-handle="start" />
           <div className="tl-handle end" data-handle="end" />
         </>
       )}
     </div>
+  );
+}
+
+function hasCustom(mc: Partial<MediaClip>): boolean {
+  return !!(
+    mc.motion ||
+    (mc.fx && mc.fx.length > 0) ||
+    mc.voiceFx ||
+    (mc.blend && mc.blend !== 'normal') ||
+    (mc.opacity !== undefined && mc.opacity < 1) ||
+    (mc.zoom !== undefined && mc.zoom !== 1) ||
+    mc.panX ||
+    mc.panY
   );
 }
 
@@ -194,6 +230,9 @@ export function Timeline() {
   const dragEnd = useApp((s) => s.dragEnd);
   const seek = useApp((s) => s.seek);
   const zoomBy = useApp((s) => s.zoomBy);
+  const setZoom = useApp((s) => s.setZoom);
+  const toggleTrackMute = useApp((s) => s.toggleTrackMute);
+  const toggleTrackLock = useApp((s) => s.toggleTrackLock);
   const openSheet = useApp((s) => s.openSheet);
   const openTab = useApp((s) => s.openTab);
 
@@ -269,6 +308,10 @@ export function Timeline() {
 
   const videoTrack = tracks.find((t) => t.kind === 'video');
 
+  // snap candidates: zero, playhead, every clip edge on every track
+  const snapTargets: number[] = [0, playback.time];
+  for (const tr of tracks) for (const c of tr.clips) snapTargets.push(c.start, c.start + clipLen(c));
+
   return (
     <div className="timeline">
       <div className="tl-gutter">
@@ -276,6 +319,26 @@ export function Timeline() {
         {tracks.map((t) => (
           <div key={t.id} className="tl-head" style={{ height: TRACK_H[t.kind] }}>
             <TrackHeadIcon kind={t.kind} />
+            <div className="tl-head-btns">
+              <button
+                type="button"
+                className={`tl-head-btn${t.muted ? ' on' : ''}`}
+                onClick={() => toggleTrackMute(t.id)}
+                aria-label={t.muted ? 'Unmute track' : 'Mute track'}
+                title={t.muted ? 'Unmute track' : 'Mute track'}
+              >
+                <Icon name={t.muted ? 'mute' : 'volume'} size={11} />
+              </button>
+              <button
+                type="button"
+                className={`tl-head-btn${t.locked ? ' on' : ''}`}
+                onClick={() => toggleTrackLock(t.id)}
+                aria-label={t.locked ? 'Unlock track' : 'Lock track'}
+                title={t.locked ? 'Unlock track' : 'Lock track'}
+              >
+                <span aria-hidden>{t.locked ? '🔒' : '🔓'}</span>
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -329,6 +392,8 @@ export function Timeline() {
                     trackKind={track.kind}
                     pps={pps}
                     selected={clip.id === selectedClipId}
+                    locked={!!track.locked}
+                    snapTargets={snapTargets}
                     onSelect={(id) => selectClip(id)}
                     onDragStart={() => dragBegin()}
                     onDragEnd={() => dragEnd(clip.id)}
@@ -367,6 +432,9 @@ export function Timeline() {
       </div>
 
       <div className="tl-tools">
+        <button className="icon-btn sm" onClick={() => setZoom(0)} aria-label="Fit timeline" title="Fit">
+          <span aria-hidden style={{ fontSize: 10, fontWeight: 800 }}>FIT</span>
+        </button>
         <button className="icon-btn sm" onClick={() => zoomBy(1 / 1.6, pps)} aria-label="Zoom out">
           <Icon name="zoomOut" size={17} />
         </button>

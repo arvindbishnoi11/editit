@@ -479,11 +479,11 @@ export class MediaEngine {
           }
         }
 
-        // volume + fades
+        // volume + fades (track mute silences everything on the track)
         const g = this.gains.get(el);
         if (g && this.ctx) {
           const f = fadeFactor(mediaClip, t, len);
-          const vol = clip.muted ? 0 : clamp(mediaClip.volume, 0, 2) * f;
+          const vol = clip.muted || track.muted ? 0 : clamp(mediaClip.volume, 0, 2) * f;
           g.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.02);
         }
       }

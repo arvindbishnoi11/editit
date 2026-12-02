@@ -187,6 +187,8 @@ export interface Track {
   id: string;
   kind: TrackKind;
   clips: Clip[];
+  muted?: boolean; // silence every clip on this track
+  locked?: boolean; // ignore drag/trim gestures on this track
 }
 
 export interface GlobalEffects {

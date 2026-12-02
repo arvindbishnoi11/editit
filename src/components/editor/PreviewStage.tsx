@@ -9,6 +9,7 @@ export function PreviewStage() {
   const project = useApp((s) => s.project);
   const playing = useApp((s) => s.playing);
   const loop = useApp((s) => s.loop);
+  const guides = useApp((s) => s.guides);
   const selectedClipId = useApp((s) => s.selectedClipId);
   const toggleLoop = useApp((s) => s.toggleLoop);
   const openSheet = useApp((s) => s.openSheet);
@@ -23,6 +24,20 @@ export function PreviewStage() {
   const timeRef = useRef<HTMLSpanElement>(null);
   const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
   const [canvasCss, setCanvasCss] = useState({ w: 0, h: 0 });
+  const [isFull, setIsFull] = useState(false);
+
+  useEffect(() => {
+    const onFs = () => setIsFull(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  const toggleFullscreen = () => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    else void el.requestFullscreen?.().catch(() => undefined);
+  };
 
   const duration = projectDuration(project);
 
@@ -145,7 +160,11 @@ export function PreviewStage() {
           onPointerMove={onOverlayMove}
           onPointerUp={onOverlayUp}
           onPointerCancel={onOverlayUp}
+          onClick={() => {
+            if (!isOverlaySel && !empty) playback.toggle();
+          }}
         />
+        {guides !== 'none' && <div className={`guides-overlay ${guides}`} aria-hidden />}
         {empty && (
           <div className="preview-empty">
             <div className="preview-empty-card">
@@ -164,6 +183,15 @@ export function PreviewStage() {
       </div>
 
       <div className="stage-controls">
+        <button
+          className="icon-btn sm"
+          onClick={() => playback.seek(0)}
+          disabled={empty}
+          aria-label="Skip to start"
+          title="Skip to start"
+        >
+          <span aria-hidden style={{ fontSize: 13, fontWeight: 800 }}>⏮</span>
+        </button>
         <button className="play-btn" onClick={() => playback.toggle()} disabled={empty} aria-label="Play/Pause">
           <Icon name={playing ? 'pause' : 'play'} size={22} />
         </button>
@@ -174,6 +202,23 @@ export function PreviewStage() {
         </div>
         <button className={`loop-btn${loop ? ' on' : ''}`} onClick={toggleLoop} aria-label="Loop">
           <Icon name="loop" size={18} />
+        </button>
+        <button
+          className="icon-btn sm"
+          onClick={() => playback.seek(Math.max(0, duration - 0.05))}
+          disabled={empty}
+          aria-label="Skip to end"
+          title="Skip to end"
+        >
+          <span aria-hidden style={{ fontSize: 13, fontWeight: 800 }}>⏭</span>
+        </button>
+        <button
+          className={`icon-btn sm${isFull ? ' accent' : ''}`}
+          onClick={toggleFullscreen}
+          aria-label="Fullscreen preview"
+          title="Fullscreen"
+        >
+          <span aria-hidden style={{ fontSize: 14 }}>{isFull ? '🗗' : '⛶'}</span>
         </button>
       </div>
     </div>

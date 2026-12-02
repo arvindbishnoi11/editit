@@ -171,7 +171,14 @@ export function baseName(name: string): string {
   return i > 0 ? name.slice(0, i) : name;
 }
 
+let hapticsEnabled = true;
+
+export function setHapticsEnabled(b: boolean): void {
+  hapticsEnabled = b;
+}
+
 export function vibrate(ms = 10): void {
+  if (!hapticsEnabled) return;
   try {
     if (navigator.vibrate) navigator.vibrate(ms);
   } catch {

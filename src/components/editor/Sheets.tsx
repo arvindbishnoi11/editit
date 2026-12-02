@@ -14,6 +14,8 @@ export function MediaSheet() {
   const importFiles = useApp((s) => s.importFiles);
   const importing = useApp((s) => s.importing);
   const openSheet = useApp((s) => s.openSheet);
+  const library = useApp((s) => s.library);
+  const addAssetToTimeline = useApp((s) => s.addAssetToTimeline);
   const fileRefs = {
     video: useRef<HTMLInputElement>(null),
     image: useRef<HTMLInputElement>(null),
@@ -57,6 +59,22 @@ export function MediaSheet() {
       <input ref={fileRefs.video} type="file" accept="video/*" multiple hidden onChange={onFiles('video')} />
       <input ref={fileRefs.image} type="file" accept="image/*" multiple hidden onChange={onFiles('image')} />
       <input ref={fileRefs.audio} type="file" accept="audio/*" multiple hidden onChange={onFiles('audio')} />
+
+      {library.length > 0 && (
+        <>
+          <span className="field-label">Recent media — tap to add at playhead</span>
+          <div className="recent-row">
+            {library.slice(0, 12).map((a) => (
+              <button key={a.id} type="button" className="recent-chip" onClick={() => addAssetToTimeline(a.id)} title={a.name}>
+                <span className="recent-icon" aria-hidden>
+                  {a.kind === 'video' ? '🎬' : a.kind === 'audio' ? '🎵' : '🖼️'}
+                </span>
+                <span className="recent-name">{a.name}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       {importing && (
         <div className="importing">
           <span className="spinner" /> Importing…
@@ -200,7 +218,7 @@ export function ExportSheet() {
                 <span>
                   {target.w}×{target.h} · {fps}fps · {fmt.ext.toUpperCase()} · {fmtBytes(target.bps / 8)}/s
                 </span>
-                <span>~{fmtDurationSafe(duration)} long</span>
+                <span>~{fmtDurationSafe(duration)} long · ≈{fmtBytes((target.bps / 8) * duration)} total</span>
               </div>
               <Hint>Export plays the timeline once in real time — keep this app open until it finishes.</Hint>
 

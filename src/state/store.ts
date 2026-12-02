@@ -38,6 +38,7 @@ import {
   findClip,
   projectDuration,
   reflowVideoTrack,
+  setHapticsEnabled,
   uid,
   vibrate,
 } from '../lib/helpers';
@@ -211,6 +212,15 @@ export interface AppState {
   historyPast: Project[];
   historyFuture: Project[];
 
+  /** preview composition guides (not part of the project / export) */
+  guides: 'none' | 'thirds' | 'safe';
+  setGuides: (g: 'none' | 'thirds' | 'safe') => void;
+  /** device vibration feedback */
+  haptics: boolean;
+  setHaptics: (b: boolean) => void;
+  /** recently imported assets for quick re-add */
+  library: Asset[];
+
   // ---- actions ----
   init: () => Promise<void>;
   refreshLibrary: () => Promise<void>;
@@ -282,6 +292,19 @@ export interface AppState {
     patch: Partial<Pick<StickerClip, 'emoji' | 'size' | 'x' | 'y' | 'rotation' | 'len' | 'anim' | 'opacity'>>
   ) => void;
 
+  duplicateSelected: () => void;
+  splitAllAtPlayhead: () => void;
+  freezeFrame: () => void;
+  applyFilterToAll: () => void;
+  applySpeedToAll: () => void;
+  applyMotionFxToAll: () => void;
+  resetClipCustom: () => void;
+  toggleTrackMute: (trackId: string) => void;
+  toggleTrackLock: (trackId: string) => void;
+  addAssetToTimeline: (assetId: string) => void;
+  setCoverFromFrame: () => Promise<void>;
+  resetGlobalEffects: () => void;
+
   setRatio: (key: RatioKey) => void;
   setBg: (type: 'fill' | 'blur' | 'color', color?: string) => void;
   setEffect: (key: 'vignette' | 'grain' | 'shake' | 'glow', v: number) => void;
@@ -331,13 +354,26 @@ export const useApp = create<AppState>()(
     historyPast: [],
     historyFuture: [],
 
+    guides: 'none',
+    haptics: true,
+    library: [],
+
     // ---------------- global ----------------
 
     async init() {
       try {
+        const hapticsRaw = localStorage.getItem('editit-haptics');
+        const haptics = hapticsRaw === null ? true : hapticsRaw === '1';
+        setHapticsEnabled(haptics);
         const metas = await db.getMetas();
         const exports = await db.getAllExports();
-        set({ projects: metas, exports, ready: true });
+        let library: Asset[] = [];
+        try {
+          library = (await db.getAllAssets()).slice(0, 24);
+        } catch {
+          /* ignore */
+        }
+        set({ projects: metas, exports, ready: true, haptics, library });
       } catch {
         set({ ready: true });
       }
@@ -645,6 +681,11 @@ export const useApp = create<AppState>()(
         }
       }
       set({ importing: false });
+      try {
+        set({ library: (await db.getAllAssets()).slice(0, 24) });
+      } catch {
+        /* ignore */
+      }
       if (ok > 0) {
         const last = addedIds[addedIds.length - 1];
         set({ selectedClipId: last, sheet: null });
@@ -1311,6 +1352,338 @@ export const useApp = create<AppState>()(
         if (patch.anim !== undefined) sc.anim = patch.anim === 'none' ? undefined : patch.anim;
         if (patch.opacity !== undefined) sc.opacity = clamp(patch.opacity, 0, 1) >= 0.999 ? undefined : clamp(patch.opacity, 0, 1);
       }, { history: false });
+    },
+
+    setGuides(g) {
+      set({ guides: g });
+    },
+
+    setHaptics(b) {
+      setHapticsEnabled(b);
+      set({ haptics: b });
+      try {
+        localStorage.setItem('editit-haptics', b ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      if (b) vibrate(10);
+    },
+
+    duplicateSelected() {
+      const st = get();
+      const c = st.selectedClipId && st.project ? findClip(st.project, st.selectedClipId) : null;
+      if (!c) return;
+      let newId: string | null = null;
+      commit(get, set, (d) => {
+        const copy = deepClone(c);
+        copy.id = uid('clip');
+        newId = copy.id;
+        copy.start = clipEnd(c);
+        if (c.kind === 'audio') {
+          const trk = ensureTrack(d, 'audio');
+          trk.clips.push(copy);
+        } else if (c.kind === 'video' || c.kind === 'image') {
+          const trk = ensureTrack(d, 'video');
+          trk.clips.push(copy);
+          reflowVideoTrack(d);
+        } else {
+          const trk = ensureTrack(d, c.kind);
+          trk.clips.push(copy);
+        }
+      });
+      if (newId) {
+        const nid = newId;
+        set({ selectedClipId: nid });
+      }
+      vibrate(8);
+      get().toast('Clip duplicated', 'ok');
+    },
+
+    splitAllAtPlayhead() {
+      const st = get();
+      if (!st.project) return;
+      const t = playback.time;
+      let count = 0;
+      commit(get, set, (d) => {
+        for (const trk of d.tracks) {
+          const sorted = [...trk.clips].sort((a, b) => a.start - b.start);
+          for (const c of sorted) {
+            const cLen = clipLen(c);
+            if (t <= c.start + 0.06 || t >= c.start + cLen - 0.06) continue;
+            const frac = (t - c.start) / cLen;
+            if (c.kind === 'audio') {
+              const a = c as AudioClip;
+              const oldOut = a.out;
+              const newIn = a.in + frac * (oldOut - a.in);
+              a.out = newIn;
+              const b: AudioClip = {
+                id: uid('clip'), kind: 'audio', assetId: a.assetId, start: t,
+                in: newIn, out: oldOut, volume: a.volume, muted: a.muted,
+                fadeIn: a.fadeIn, fadeOut: a.fadeOut, voiceFx: a.voiceFx, bass: a.bass, treble: a.treble,
+              };
+              trk.clips.push(b);
+              count++;
+            } else if (c.kind === 'video' || c.kind === 'image') {
+              const v = c as MediaClip;
+              const oldOut = v.out;
+              const newIn = v.in + frac * (oldOut - v.in);
+              v.out = newIn;
+              v.thumbs = undefined;
+              const b: MediaClip = {
+                id: uid('clip'), kind: v.kind, assetId: v.assetId, start: t,
+                in: newIn, out: oldOut, speed: v.speed, volume: v.volume, muted: v.muted,
+                filter: v.filter ? { preset: v.filter.preset, intensity: v.filter.intensity, params: { ...v.filter.params } } : undefined,
+                transform: v.transform ? { ...v.transform } : undefined,
+                fadeIn: v.fadeIn, fadeOut: v.fadeOut, transition: undefined,
+                motion: v.motion, fx: v.fx ? v.fx.map((f) => ({ ...f })) : undefined, voiceFx: v.voiceFx,
+                opacity: v.opacity, blend: v.blend, zoom: v.zoom, panX: v.panX, panY: v.panY,
+                bass: v.bass, treble: v.treble,
+              };
+              trk.clips.push(b);
+              count++;
+            } else {
+              const tc = c as TextClip | StickerClip;
+              tc.len = t - c.start;
+              const restLen = cLen - tc.len;
+              if (tc.kind === 'text') {
+                const src = tc as TextClip;
+                trk.clips.push({
+                  id: uid('clip'), kind: 'text', text: src.text, start: t, len: restLen,
+                  x: src.x, y: src.y, volume: 1, muted: false,
+                  style: { ...src.style }, anim: src.anim,
+                });
+              } else {
+                const src = tc as StickerClip;
+                trk.clips.push({
+                  id: uid('clip'), kind: 'sticker', emoji: src.emoji, start: t, len: restLen,
+                  x: src.x, y: src.y, size: src.size, rotation: src.rotation,
+                  volume: 1, muted: false, anim: src.anim, opacity: src.opacity,
+                });
+              }
+              count++;
+            }
+          }
+        }
+        reflowVideoTrack(d);
+      });
+      if (count > 0) {
+        vibrate(8);
+        get().toast(`Split ${count} clip${count > 1 ? 's' : ''} at playhead`, 'ok');
+      } else {
+        get().toast('Move the playhead inside a clip to split', 'info');
+      }
+    },
+
+    freezeFrame() {
+      const st = get();
+      const c = st.selectedClipId && st.project ? findClip(st.project, st.selectedClipId) : null;
+      if (!c || c.kind !== 'video') {
+        get().toast('Select a video clip to freeze', 'info');
+        return;
+      }
+      const el = engine.elementFor(c as MediaClip) as HTMLVideoElement | null;
+      if (!el || !el.videoWidth) {
+        get().toast('Video not ready yet', 'error');
+        return;
+      }
+      playback.pause();
+      engine.sync(playback.time, false);
+      window.setTimeout(() => {
+        try {
+          const cv = document.createElement('canvas');
+          cv.width = el.videoWidth;
+          cv.height = el.videoHeight;
+          const x = cv.getContext('2d');
+          if (!x) return;
+          x.drawImage(el, 0, 0);
+          cv.toBlob((blob) => {
+            if (!blob) return;
+            const file = new File([blob], `freeze-${Math.round(playback.time * 100)}.jpg`, { type: 'image/jpeg' });
+            void get().importFiles([file]);
+          }, 'image/jpeg', 0.92);
+        } catch {
+          get().toast('Could not capture frame', 'error');
+        }
+      }, 180);
+    },
+
+    applyFilterToAll() {
+      const st = get();
+      const c = st.selectedClipId && st.project ? findClip(st.project, st.selectedClipId) : null;
+      if (!c || (c.kind !== 'video' && c.kind !== 'image') || !c.filter) {
+        get().toast('Select a clip with a filter first', 'info');
+        return;
+      }
+      const src = deepClone(c.filter);
+      commit(get, set, (p) => {
+        for (const tr of p.tracks)
+          for (const cc of tr.clips)
+            if ((cc.kind === 'video' || cc.kind === 'image') && cc.id !== c.id)
+              (cc as MediaClip).filter = deepClone(src);
+      });
+      vibrate(8);
+      get().toast('Filter applied to all clips', 'ok');
+    },
+
+    applySpeedToAll() {
+      const st = get();
+      const c = st.selectedClipId && st.project ? findClip(st.project, st.selectedClipId) : null;
+      if (!c || (c.kind !== 'video' && c.kind !== 'image')) return;
+      const speed = (c as MediaClip).speed;
+      commit(get, set, (p) => {
+        for (const tr of p.tracks)
+          for (const cc of tr.clips)
+            if ((cc.kind === 'video' || cc.kind === 'image') && cc.id !== c.id)
+              (cc as MediaClip).speed = speed;
+        reflowVideoTrack(p);
+      });
+      vibrate(8);
+      get().toast(`Speed ${speed}× applied to all clips`, 'ok');
+    },
+
+    applyMotionFxToAll() {
+      const st = get();
+      const c = st.selectedClipId && st.project ? findClip(st.project, st.selectedClipId) : null;
+      if (!c || (c.kind !== 'video' && c.kind !== 'image')) return;
+      const mc = c as MediaClip;
+      if (!mc.motion && !mc.fx?.length && !mc.voiceFx) {
+        get().toast('This clip has no motion or effects to copy', 'info');
+        return;
+      }
+      const motion = mc.motion;
+      const fx = mc.fx ? deepClone(mc.fx) : undefined;
+      const voiceFx = mc.voiceFx;
+      commit(get, set, (p) => {
+        for (const tr of p.tracks)
+          for (const cc of tr.clips)
+            if ((cc.kind === 'video' || cc.kind === 'image') && cc.id !== c.id) {
+              const target = cc as MediaClip;
+              target.motion = motion;
+              target.fx = fx ? deepClone(fx) : undefined;
+              target.voiceFx = voiceFx;
+            }
+      });
+      vibrate(8);
+      get().toast('Motion & effects applied to all clips', 'ok');
+    },
+
+    resetClipCustom() {
+      modifySelected(get, set, (c) => {
+        if (c.kind === 'video' || c.kind === 'image') {
+          const mc = c as MediaClip;
+          mc.opacity = undefined;
+          mc.blend = undefined;
+          mc.zoom = undefined;
+          mc.panX = undefined;
+          mc.panY = undefined;
+          mc.bass = undefined;
+          mc.treble = undefined;
+        } else if (c.kind === 'audio') {
+          const a = c as AudioClip;
+          a.bass = undefined;
+          a.treble = undefined;
+        } else if (c.kind === 'text') {
+          const tc = c as TextClip;
+          tc.style = { ...tc.style, opacity: undefined };
+        } else if (c.kind === 'sticker') {
+          (c as StickerClip).opacity = undefined;
+        }
+      });
+      get().toast('Customizations reset', 'ok');
+    },
+
+    toggleTrackMute(trackId) {
+      commit(get, set, (p) => {
+        const tr = p.tracks.find((t) => t.id === trackId);
+        if (tr) tr.muted = !tr.muted;
+      }, { history: false });
+    },
+
+    toggleTrackLock(trackId) {
+      commit(get, set, (p) => {
+        const tr = p.tracks.find((t) => t.id === trackId);
+        if (tr) tr.locked = !tr.locked;
+      }, { history: false });
+    },
+
+    addAssetToTimeline(assetId) {
+      const a = get().library.find((x) => x.id === assetId) ?? engine.getAsset(assetId);
+      if (!a) return;
+      void (async () => {
+        let url = engine.urlFor(assetId);
+        if (!url) {
+          const blob = await db.getBlob(assetId);
+          if (!blob) {
+            get().toast('File missing from storage', 'error');
+            return;
+          }
+          url = URL.createObjectURL(blob);
+        }
+        if (!engine.getAsset(assetId)) engine.registerAsset(a, url);
+        commit(get, set, (p) => {
+          const start = Math.max(0, playback.time);
+          if (a.kind === 'audio') {
+            const trk = ensureTrack(p, 'audio');
+            trk.clips.push({
+              id: uid('clip'), kind: 'audio', assetId, start,
+              in: 0, out: Math.max(0.1, a.duration), volume: 1, muted: false,
+            });
+          } else {
+            const trk = ensureTrack(p, 'video');
+            trk.clips.push({
+              id: uid('clip'), kind: a.kind, assetId, start,
+              in: 0, out: a.kind === 'video' ? Math.max(0.1, a.duration - 0.02) : 3,
+              speed: 1, volume: a.kind === 'video' ? 1 : 0, muted: a.kind !== 'video',
+              filter: { preset: 'none', intensity: 0, params: {} },
+              transform: { rotate: 0, flipH: false, flipV: false },
+            });
+            reflowVideoTrack(p);
+          }
+        });
+        vibrate(8);
+        get().toast(`Added “${a.name}”`, 'ok');
+      })();
+    },
+
+    async setCoverFromFrame() {
+      const st = get();
+      if (!st.project) return;
+      if (playback.playing) playback.pause();
+      const cover = await captureCover(get);
+      if (!cover) {
+        get().toast('Could not capture a frame — pause and retry', 'error');
+        return;
+      }
+      const pid = st.project.id;
+      const existing = st.projects.find((m) => m.id === pid);
+      const meta: ProjectMeta = {
+        id: pid,
+        name: st.project.name,
+        cover,
+        duration: projectDuration(st.project),
+        ratio: st.project.ratio,
+        clipCount: st.project.tracks.reduce((n, t) => n + t.clips.length, 0),
+        createdAt: existing?.createdAt ?? st.project.createdAt,
+        updatedAt: Date.now(),
+      };
+      try {
+        await db.putMeta(meta);
+        useApp.setState((s) => {
+          const i = s.projects.findIndex((m) => m.id === meta.id);
+          if (i >= 0) s.projects[i] = meta;
+          else s.projects = [meta, ...s.projects];
+        });
+        get().toast('Project cover updated', 'ok');
+      } catch {
+        get().toast('Could not save cover', 'error');
+      }
+    },
+
+    resetGlobalEffects() {
+      commit(get, set, (p) => {
+        p.effects = { vignette: 0, grain: 0, shake: 0, glow: 0 };
+      });
+      get().toast('Global effects reset', 'ok');
     },
 
     setRatio(key) {
