@@ -112,6 +112,18 @@ export function EditorScreen() {
         case 'S':
           splitSelected();
           break;
+        case 'l':
+        case 'L':
+          useApp.getState().toggleLoop();
+          break;
+        case 'g':
+        case 'G': {
+          const order = ['none', 'thirds', 'safe'] as const;
+          const cur = useApp.getState().guides;
+          const next = order[(order.indexOf(cur) + 1) % order.length];
+          useApp.getState().setGuides(next);
+          break;
+        }
         case 'Delete':
         case 'Backspace':
           if (useApp.getState().selectedClipId) deleteSelected();

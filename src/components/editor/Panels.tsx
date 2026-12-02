@@ -213,6 +213,25 @@ export function EditPanel() {
 
 // ================= AUDIO =================
 
+/** app-wide preview speaker volume (monitor bus) */
+function PreviewVolume() {
+  const [v, setV] = useState(() => 1);
+  return (
+    <Slider
+      label="Preview volume"
+      value={v}
+      min={0}
+      max={1}
+      step={0.01}
+      onChange={(nv) => {
+        setV(nv);
+        engine.setMonitorVolume(nv);
+      }}
+      format={(nv) => `${Math.round(nv * 100)}%`}
+    />
+  );
+}
+
 export function AudioPanel() {
   const clip = useSelClip();
   const setVolume = useApp((s) => s.setVolume);
@@ -232,6 +251,7 @@ export function AudioPanel() {
         <div className="panel-actions">
           <ActionBtn icon="music" label="Add music" primary onClick={() => openSheet('media')} />
         </div>
+        <PreviewVolume />
       </div>
     );
   }
@@ -241,6 +261,11 @@ export function AudioPanel() {
   const tapVolume = (v: number) => {
     dragBegin();
     setVolume(v);
+    dragEnd(clip.id);
+  };
+  const tapFade = (fn: () => void) => {
+    dragBegin();
+    fn();
     dragEnd(clip.id);
   };
 
@@ -294,6 +319,30 @@ export function AudioPanel() {
         onEnd={() => dragEnd(clip.id)}
         format={(v) => `${v.toFixed(1)}s`}
       />
+
+      <span className="field-label">Quick fades</span>
+      <div className="chip-grid">
+        {[0.5, 1, 2].map((f) => (
+          <button
+            key={`fi${f}`}
+            type="button"
+            className={`chip${Math.abs((clip.fadeIn ?? 0) - f) < 0.01 ? ' active' : ''}`}
+            onClick={() => tapFade(() => setFadeIn(f))}
+          >
+            In {f}s
+          </button>
+        ))}
+        {[0.5, 1, 2].map((f) => (
+          <button
+            key={`fo${f}`}
+            type="button"
+            className={`chip${Math.abs((clip.fadeOut ?? 0) - f) < 0.01 ? ' active' : ''}`}
+            onClick={() => tapFade(() => setFadeOut(f))}
+          >
+            Out {f}s
+          </button>
+        ))}
+      </div>
 
       <span className="field-label">Voice effect</span>
       <ChipGrid
@@ -472,6 +521,26 @@ export function TextPanel() {
         </div>
       </div>
 
+      <span className="field-label">Quick position</span>
+      <div className="chip-grid">
+        {(
+          [
+            { key: 'top', label: 'Top', y: -0.6 },
+            { key: 'center', label: 'Center', y: 0 },
+            { key: 'bottom', label: 'Bottom', y: 0.6 },
+          ] as const
+        ).map((o) => (
+          <button
+            key={o.key}
+            type="button"
+            className={`chip${Math.abs(tc.y - o.y) < 0.05 ? ' active' : ''}`}
+            onClick={() => tap(() => update({ y: o.y }))}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+
       <span className="field-label">Style presets</span>
       <ChipGrid
         options={TEXT_PRESETS}
@@ -596,6 +665,31 @@ export function StickerPanel() {
               onEnd={() => dragEnd(selected.id)}
               format={(v) => `${v.toFixed(1)}s`}
             />
+            <span className="field-label">Quick position</span>
+            <div className="chip-grid">
+              {(
+                [
+                  { key: 'top', label: 'Top', x: 0, y: -0.6 },
+                  { key: 'center', label: 'Center', x: 0, y: 0 },
+                  { key: 'bottom', label: 'Bottom', x: 0, y: 0.6 },
+                  { key: 'left', label: 'Left', x: -0.6, y: 0 },
+                  { key: 'right', label: 'Right', x: 0.6, y: 0 },
+                ] as const
+              ).map((o) => (
+                <button
+                  key={o.key}
+                  type="button"
+                  className={`chip${Math.abs(selected.x - o.x) < 0.05 && Math.abs(selected.y - o.y) < 0.05 ? ' active' : ''}`}
+                  onClick={() => {
+                    dragBegin();
+                    update({ x: o.x, y: o.y });
+                    dragEnd(selected.id);
+                  }}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
             <Slider
               label="Opacity"
               value={selected.opacity ?? 1}
@@ -1151,8 +1245,30 @@ export function EffectsPanel() {
   if (!project) return null;
   const fx = project.effects;
 
+  const applyLook = (look: { vignette: number; grain: number; shake: number; glow: number }) => {
+    setEffect('vignette', look.vignette);
+    setEffect('grain', look.grain);
+    setEffect('shake', look.shake);
+    setEffect('glow', look.glow);
+  };
+
   return (
     <div className="panel">
+      <span className="field-label">Looks</span>
+      <div className="chip-grid">
+        {(
+          [
+            { key: 'clean', label: 'Clean', look: { vignette: 0, grain: 0, shake: 0, glow: 0 } },
+            { key: 'moody', label: 'Moody', look: { vignette: 0.5, grain: 0.35, shake: 0, glow: 0 } },
+            { key: 'dreamy', label: 'Dreamy', look: { vignette: 0.25, grain: 0.15, shake: 0, glow: 0.5 } },
+            { key: 'action', label: 'Action', look: { vignette: 0.3, grain: 0.2, shake: 0.25, glow: 0.2 } },
+          ] as const
+        ).map((o) => (
+          <button key={o.key} type="button" className="chip" onClick={() => applyLook(o.look)}>
+            {o.label}
+          </button>
+        ))}
+      </div>
       <Hint>Global effects applied to the whole video.</Hint>
       <Slider
         label="Vignette"
