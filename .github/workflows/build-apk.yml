@@ -5,6 +5,9 @@ on:
   push:
     branches: [main, arena/3d4ae67e-editit]
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     name: Build debug APK
@@ -57,3 +60,24 @@ jobs:
         run: |
           ls -lh android/app/build/outputs/apk/debug/
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | head -20
+
+      - name: Publish APK to GitHub Release (auto-updated)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.2.0"
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          SIZE=$(du -h "$APK" | cut -f1)
+          gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$TAG" "$APK" \
+            --target "${GITHUB_SHA}" \
+            --title "editit $TAG — Android APK" \
+            --latest \
+            --notes "Auto-built installable APK (debug-signed, $SIZE).
+
+          **Install on Android:**
+          1. Download \`app-debug.apk\` below and open it on your phone.
+          2. Allow *Install unknown apps* when Android asks.
+          3. Done — editit runs fully offline; your projects stay on the device.
+
+          This release is rebuilt automatically on every push to the build branches."
