@@ -27,6 +27,10 @@ export class MediaEngine {
   private fxChains = new Map<string, AudioNode[]>();
   private fxOscillators = new Map<string, OscillatorNode>();
   private voiceApplied = new Map<string, VoiceFx>();
+  /** per-element EQ shelves (bass/treble), inserted right after the media source */
+  private eqLow = new Map<AnyMediaEl, BiquadFilterNode>();
+  private eqHigh = new Map<AnyMediaEl, BiquadFilterNode>();
+  private eqApplied = new Map<string, { bass: number; treble: number }>();
 
   ensureContext(): AudioContext | null {
     if (!this.ctx) {
@@ -206,13 +210,52 @@ export class MediaEngine {
     if (!ctx || !this.master) return;
     try {
       const src = ctx.createMediaElementSource(el);
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowshelf';
+      low.frequency.value = 220;
+      low.gain.value = 0;
+      const high = ctx.createBiquadFilter();
+      high.type = 'highshelf';
+      high.frequency.value = 3600;
+      high.gain.value = 0;
       const g = ctx.createGain();
-      src.connect(g);
+      src.connect(low);
+      low.connect(high);
+      high.connect(g);
       g.connect(this.master);
+      this.eqLow.set(el, low);
+      this.eqHigh.set(el, high);
       this.gains.set(el, g);
       this.wired.add(el);
     } catch {
       /* element already wired or not supported */
+    }
+  }
+
+  /** apply bass/treble shelf boosts (0..1) for a clip; no-op when unchanged */
+  applyEq(clipId: string, el: AnyMediaEl, bass: number, treble: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const prev = this.eqApplied.get(clipId);
+    const b = clamp(bass, 0, 1);
+    const tr = clamp(treble, 0, 1);
+    if (prev && prev.bass === b && prev.treble === tr) return;
+    this.eqApplied.set(clipId, { bass: b, treble: tr });
+    const low = this.eqLow.get(el);
+    const high = this.eqHigh.get(el);
+    if (low) {
+      try {
+        low.gain.setTargetAtTime(b * 14, ctx.currentTime, 0.03);
+      } catch {
+        low.gain.value = b * 14;
+      }
+    }
+    if (high) {
+      try {
+        high.gain.setTargetAtTime(tr * 14, ctx.currentTime, 0.03);
+      } catch {
+        high.gain.value = tr * 14;
+      }
     }
   }
 
@@ -349,6 +392,25 @@ export class MediaEngine {
       }
       this.gains.delete(el);
     }
+    const lo = this.eqLow.get(el);
+    const hi = this.eqHigh.get(el);
+    if (lo) {
+      try {
+        lo.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.eqLow.delete(el);
+    }
+    if (hi) {
+      try {
+        hi.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.eqHigh.delete(el);
+    }
+    this.eqApplied.delete(clipId);
     this.wired.delete(el);
     this.els.delete(clipId);
   }
@@ -383,6 +445,8 @@ export class MediaEngine {
         active.add(clip.id);
         const vf = (clip as AudioClip).voiceFx ?? 'none';
         this.applyVoiceFx(clip.id, vf);
+        const mcEq = clip as AudioClip & { bass?: number; treble?: number };
+        this.applyEq(clip.id, el, mcEq.bass ?? 0, mcEq.treble ?? 0);
 
         const mediaClip = clip as MediaClip | AudioClip;
         const speed = mediaClip.kind === 'video' ? clamp(mediaClip.speed, 0.0625, 16) : 1;

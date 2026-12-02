@@ -3,8 +3,11 @@ import { immer } from 'zustand/middleware/immer';
 import type {
   Asset,
   AudioClip,
+  BlendMode,
   Clip,
+  CustomFilter,
   ExportItem,
+  FilterParams,
   MediaClip,
   MotionType,
   Project,
@@ -38,7 +41,7 @@ import {
   uid,
   vibrate,
 } from '../lib/helpers';
-import { DEFAULT_TEXT_STYLE, resolveRatio } from '../lib/constants';
+import { DEFAULT_TEXT_STYLE, resolveFilterParams, resolveRatio } from '../lib/constants';
 
 type MediaClipPatch = Partial<MediaClip>;
 
@@ -264,11 +267,19 @@ export interface AppState {
   clearClipFx: () => void;
   setVoiceFx: (fx: VoiceFx) => void;
 
+  setOpacity: (v: number) => void;
+  setBlend: (mode: BlendMode) => void;
+  setEq: (patch: { bass?: number; treble?: number }) => void;
+  setReframe: (patch: { zoom?: number; panX?: number; panY?: number }) => void;
+  addCustomFilter: (name: string, params: FilterParams) => void;
+  applyCustomFilter: (id: string) => void;
+  deleteCustomFilter: (id: string) => void;
+
   addText: () => void;
   updateSelectedText: (patch: Partial<Pick<TextClip, 'text' | 'x' | 'y' | 'len' | 'anim'>> & { style?: Partial<TextStyle> }) => void;
   addSticker: (emoji: string) => void;
   updateSelectedSticker: (
-    patch: Partial<Pick<StickerClip, 'emoji' | 'size' | 'x' | 'y' | 'rotation' | 'len' | 'anim'>>
+    patch: Partial<Pick<StickerClip, 'emoji' | 'size' | 'x' | 'y' | 'rotation' | 'len' | 'anim' | 'opacity'>>
   ) => void;
 
   setRatio: (key: RatioKey) => void;
@@ -1106,6 +1117,111 @@ export const useApp = create<AppState>()(
       });
     },
 
+    setOpacity(v) {
+      modifySelected(
+        get,
+        set,
+        (c) => {
+          const vv = clamp(v, 0, 1);
+          const store = vv >= 0.999 ? undefined : vv;
+          if (c.kind === 'video' || c.kind === 'image') (c as MediaClip).opacity = store;
+          else if (c.kind === 'sticker') (c as StickerClip).opacity = store;
+          else if (c.kind === 'text') {
+            const tc = c as TextClip;
+            tc.style = { ...tc.style, opacity: store };
+          }
+        },
+        { history: false }
+      );
+    },
+
+    setBlend(mode) {
+      modifySelected(get, set, (c) => {
+        if (c.kind !== 'video' && c.kind !== 'image') return;
+        (c as MediaClip).blend = mode === 'normal' ? undefined : mode;
+      });
+    },
+
+    setEq(patch) {
+      modifySelected(
+        get,
+        set,
+        (c) => {
+          if (c.kind !== 'video' && c.kind !== 'image' && c.kind !== 'audio') return;
+          const mc = c as MediaClip | AudioClip;
+          if (patch.bass !== undefined) mc.bass = clamp(patch.bass, 0, 1);
+          if (patch.treble !== undefined) mc.treble = clamp(patch.treble, 0, 1);
+          if ((mc.bass ?? 0) <= 0.001 && (mc.treble ?? 0) <= 0.001) {
+            mc.bass = undefined;
+            mc.treble = undefined;
+          }
+        },
+        { history: false }
+      );
+    },
+
+    setReframe(patch) {
+      modifySelected(
+        get,
+        set,
+        (c) => {
+          if (c.kind !== 'video' && c.kind !== 'image') return;
+          const mc = c as MediaClip;
+          if (patch.zoom !== undefined) mc.zoom = clamp(patch.zoom, 0.5, 4);
+          if (patch.panX !== undefined) mc.panX = clamp(patch.panX, -0.5, 0.5);
+          if (patch.panY !== undefined) mc.panY = clamp(patch.panY, -0.5, 0.5);
+          if ((mc.zoom ?? 1) <= 1.001 && Math.abs(mc.panX ?? 0) < 0.001 && Math.abs(mc.panY ?? 0) < 0.001) {
+            mc.zoom = undefined;
+            mc.panX = undefined;
+            mc.panY = undefined;
+          }
+        },
+        { history: false }
+      );
+    },
+
+    addCustomFilter(name, params) {
+      commit(get, set, (p) => {
+        if (!p.customFilters) p.customFilters = [];
+        const cf: CustomFilter = {
+          id: uid('cfx'),
+          name: (name.trim() || `Custom ${p.customFilters.length + 1}`).slice(0, 24),
+          params: { ...params },
+        };
+        p.customFilters.push(cf);
+      });
+    },
+
+    applyCustomFilter(id) {
+      const p0 = get().project;
+      const cf = p0?.customFilters?.find((f) => f.id === id);
+      if (!cf) return;
+      modifySelected(get, set, (c) => {
+        if (c.kind !== 'video' && c.kind !== 'image') return;
+        (c as MediaClip).filter = { preset: 'custom', intensity: 1, params: { ...cf.params } };
+      });
+      vibrate(8);
+    },
+
+    deleteCustomFilter(id) {
+      const p0 = get().project;
+      const usedBy = p0?.tracks
+        .flatMap((t) => t.clips)
+        .some((c) => (c.kind === 'video' || c.kind === 'image') && (c as MediaClip).filter?.preset === 'custom' &&
+          JSON.stringify((c as MediaClip).filter?.params) ===
+            JSON.stringify(p0?.customFilters?.find((f) => f.id === id)?.params ?? {}));
+      commit(get, set, (p) => {
+        p.customFilters = (p.customFilters ?? []).filter((f) => f.id !== id);
+        if (usedBy) {
+          for (const tr of p.tracks)
+            for (const c of tr.clips)
+              if ((c.kind === 'video' || c.kind === 'image') && (c as MediaClip).filter?.preset === 'custom') {
+                (c as MediaClip).filter = { preset: 'none', intensity: 0, params: {} };
+              }
+        }
+      });
+    },
+
     addText() {
       const p = get().project;
       if (!p) return;
@@ -1143,7 +1259,13 @@ export const useApp = create<AppState>()(
         if (patch.y !== undefined) tc.y = clamp(patch.y, -1, 1);
         if (patch.len !== undefined) tc.len = clamp(patch.len, 0.3, 900);
         if (patch.anim !== undefined) tc.anim = patch.anim;
-        if (patch.style) tc.style = { ...tc.style, ...patch.style };
+        if (patch.style) {
+          tc.style = { ...tc.style, ...patch.style };
+          tc.style.opacity = clamp(tc.style.opacity ?? 1, 0, 1);
+          tc.style.rotation = clamp(tc.style.rotation ?? 0, -180, 180);
+          tc.style.letterSpacing = clamp(tc.style.letterSpacing ?? 0, 0, 1);
+          tc.style.lineHeight = clamp(tc.style.lineHeight ?? 1.28, 1, 2.2);
+        }
       }, { history: false });
     },
 
@@ -1187,6 +1309,7 @@ export const useApp = create<AppState>()(
         if (patch.rotation !== undefined) sc.rotation = patch.rotation;
         if (patch.len !== undefined) sc.len = clamp(patch.len, 0.3, 900);
         if (patch.anim !== undefined) sc.anim = patch.anim === 'none' ? undefined : patch.anim;
+        if (patch.opacity !== undefined) sc.opacity = clamp(patch.opacity, 0, 1) >= 0.999 ? undefined : clamp(patch.opacity, 0, 1);
       }, { history: false });
     },
 

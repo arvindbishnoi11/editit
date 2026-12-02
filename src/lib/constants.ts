@@ -160,6 +160,17 @@ export const VIDEO_FX: VideoFxDef[] = [
 export const POST_FX_KEYS = VIDEO_FX.filter((f) => f.kind === 'post').map((f) => f.key);
 export const PARTICLE_FX_KEYS = VIDEO_FX.filter((f) => f.kind === 'particle').map((f) => f.key);
 
+// ---------- blend modes ----------
+
+export const BLENDS: { key: string; label: string }[] = [
+  { key: 'normal', label: 'Normal' },
+  { key: 'screen', label: 'Screen' },
+  { key: 'multiply', label: 'Multiply' },
+  { key: 'overlay', label: 'Overlay' },
+  { key: 'lighten', label: 'Lighten' },
+  { key: 'darken', label: 'Darken' },
+];
+
 // ---------- camera motion ----------
 
 export const MOTIONS: { key: string; label: string; icon: string }[] = [

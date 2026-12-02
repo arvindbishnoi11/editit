@@ -64,6 +64,15 @@ export interface ClipFx {
 
 export type VoiceFx = 'none' | 'echo' | 'space' | 'robot';
 
+export type BlendMode = 'normal' | 'screen' | 'multiply' | 'overlay' | 'lighten' | 'darken';
+
+/** user-saved color grade (custom filter) */
+export interface CustomFilter {
+  id: string;
+  name: string;
+  params: FilterParams;
+}
+
 export interface Transition {
   type: TransitionType;
   duration: number;
@@ -98,6 +107,13 @@ export interface MediaClip extends BaseClip {
   motion?: MotionType; // ken-burns style camera motion
   fx?: ClipFx[]; // video effects (particles / post-processing)
   voiceFx?: VoiceFx; // audio effect for the clip's sound
+  opacity?: number; // 0..1 clip opacity
+  blend?: BlendMode; // blend mode with layers below
+  bass?: number; // 0..1 low-shelf boost (dB handled by engine)
+  treble?: number; // 0..1 high-shelf boost
+  zoom?: number; // manual reframe zoom (0.5..4, 1 = fit)
+  panX?: number; // manual reframe offset, fraction of width (-0.5..0.5)
+  panY?: number; // manual reframe offset, fraction of height (-0.5..0.5)
 }
 
 export interface AudioClip extends BaseClip {
@@ -108,6 +124,8 @@ export interface AudioClip extends BaseClip {
   fadeIn?: number;
   fadeOut?: number;
   voiceFx?: VoiceFx;
+  bass?: number;
+  treble?: number;
 }
 
 export type TextAnim =
@@ -135,6 +153,10 @@ export interface TextStyle {
   align: 'left' | 'center' | 'right';
   shadow: boolean;
   outline: boolean;
+  opacity?: number; // 0..1
+  rotation?: number; // degrees, free rotation around center
+  letterSpacing?: number; // 0..1 (fraction of font size)
+  lineHeight?: number; // 1..2.2
 }
 
 export interface TextClip extends BaseClip {
@@ -156,6 +178,7 @@ export interface StickerClip extends BaseClip {
   rotation: number; // degrees
   len: number;
   anim?: StickerAnim;
+  opacity?: number; // 0..1
 }
 
 export type Clip = MediaClip | AudioClip | TextClip | StickerClip;
@@ -182,6 +205,7 @@ export interface Project {
   bg: { type: 'fill' | 'blur' | 'color'; color: string };
   tracks: Track[];
   effects: GlobalEffects;
+  customFilters?: CustomFilter[];
   createdAt: number;
   updatedAt: number;
 }

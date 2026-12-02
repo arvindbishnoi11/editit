@@ -75,6 +75,15 @@ function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
   ctx.closePath();
 }
 
+const BLEND_TO_GCO: Record<string, GlobalCompositeOperation> = {
+  normal: 'source-over',
+  screen: 'screen',
+  multiply: 'multiply',
+  overlay: 'overlay',
+  lighten: 'lighten',
+  darken: 'darken',
+};
+
 function shakeNoise(t: number, seed: number): number {
   return Math.sin(t * 41.3 + seed) * 0.6 + Math.sin(t * 17.7 + seed * 2.3) * 0.4;
 }
@@ -289,15 +298,16 @@ function drawMedia(
   const p = clamp((t - clip.start) / Math.max(0.05, len), 0, 1);
   const motion = computeMotion(clip.motion, p, W, H);
   const mod = computeFxMod(clip.fx, t, hashId(clip.id));
-  const scale = (xf.scale ?? 1) * (motion?.scale ?? 1) * mod.scaleMul;
-  const offX = (xf.offX ?? 0) + (motion?.offX ?? 0) + mod.offX;
-  const offY = (xf.offY ?? 0) + (motion?.offY ?? 0) + mod.offY;
+  const scale = (xf.scale ?? 1) * (clip.zoom ?? 1) * (motion?.scale ?? 1) * mod.scaleMul;
+  const offX = (xf.offX ?? 0) + (clip.panX ?? 0) * W + (motion?.offX ?? 0) + mod.offX;
+  const offY = (xf.offY ?? 0) + (clip.panY ?? 0) * H + (motion?.offY ?? 0) + mod.offY;
   const rotExtra = (motion?.rot ?? 0) + mod.rot;
   const blurAdd = (xf.blur ?? 0) + mod.blur;
-  const a = clamp(alpha * mod.alpha, 0, 1);
+  const a = clamp(alpha * mod.alpha * (clip.opacity ?? 1), 0, 1);
   if (a <= 0.003) return;
 
   const mode = project.bg.type === 'fill' ? 'cover' : 'contain';
+  const useBlend: GlobalCompositeOperation = BLEND_TO_GCO[clip.blend ?? 'normal'] ?? 'source-over';
 
   if (hasPostFx(clip.fx) && clip.fx) {
     const sc = getScratch(W, H);
@@ -314,6 +324,7 @@ function drawMedia(
       });
       ctx.save();
       ctx.globalAlpha = a;
+      ctx.globalCompositeOperation = useBlend;
       compositePost(ctx, sc.canvas, W, H, t, clip.fx);
       ctx.restore();
     } else {
@@ -326,6 +337,7 @@ function drawMedia(
         rotExtra,
         blur: blurAdd,
         hue: mod.hue,
+        composite: useBlend,
       });
     }
   } else {
@@ -338,6 +350,7 @@ function drawMedia(
       rotExtra,
       blur: blurAdd,
       hue: mod.hue,
+      composite: useBlend,
     });
   }
 
@@ -363,6 +376,7 @@ interface FitOpts extends Xf {
   dim?: number;
   scaleMul?: number;
   filterOverride?: string;
+  composite?: GlobalCompositeOperation;
 }
 
 function drawWithFit(
@@ -424,6 +438,7 @@ function drawWithFit(
   ctx.filter = filter || 'none';
 
   ctx.globalAlpha = alpha;
+  if (opts.composite && opts.composite !== 'source-over') ctx.globalCompositeOperation = opts.composite;
   ctx.translate(W / 2 + (opts.offX ?? 0), H / 2 + (opts.offY ?? 0));
   ctx.rotate(((rot + (opts.rotExtra ?? 0)) * Math.PI) / 180);
   const sxx = (tr.flipH ? -1 : 1) * (opts.scale ?? 1);
@@ -631,21 +646,30 @@ function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: number, 
       alpha *= clamp((len - local) / Math.max(0.001, outDur), 0, 1);
     }
   }
+  alpha *= clamp(clip.style.opacity ?? 1, 0, 1);
   if (alpha <= 0.004) return;
 
   const st = clip.style;
   const px = Math.max(6, (st.size / 100) * H);
   const family = fontCss(st.font);
+  rot += st.rotation ?? 0;
   ctx.save();
   ctx.font = `${st.italic ? 'italic ' : ''}${st.bold ? '700' : '400'} ${px}px ${family}`;
   ctx.textBaseline = 'middle';
+  if ((st.letterSpacing ?? 0) > 0.001) {
+    try {
+      (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${(px * (st.letterSpacing ?? 0) * 0.25).toFixed(2)}px`;
+    } catch {
+      /* older engines: skip spacing */
+    }
+  }
 
   let text = clip.text;
   if (charLimit >= 0) text = text.slice(0, charLimit);
 
   const maxW = W * 0.92;
   const lines = wrapLines(ctx, text, maxW);
-  const lineH = px * 1.28;
+  const lineH = px * clamp(st.lineHeight ?? 1.28, 1, 2.2);
   const blockH = lines.length * lineH;
   const widest = lines.reduce((m, l) => Math.max(m, ctx.measureText(l || ' ').width), px);
   const cx = (clip.x * 0.5 + 0.5) * W + dx;
@@ -754,6 +778,7 @@ function drawStickerClip(ctx: CanvasRenderingContext2D, clip: StickerClip, t: nu
   if (local < inDur) alpha = easeOut(clamp(local / Math.max(0.001, inDur), 0, 1));
   const outDur = Math.min(0.3, clip.len * 0.3);
   if (local > clip.len - outDur) alpha *= clamp((clip.len - local) / Math.max(0.001, outDur), 0, 1);
+  alpha *= clamp(clip.opacity ?? 1, 0, 1);
   if (alpha <= 0.004) return;
 
   const px = Math.max(8, (clip.size / 100) * H);

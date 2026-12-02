@@ -196,5 +196,51 @@ for (let i = 0; i < 200; i++) {
 }
 check('flash fx flashes over time', flashSeen > 0.1, flashSeen);
 
+// ---- advanced customization: opacity / blend / eq ----
+useApp.setState({ selectedClipId: VT()[0].id });
+useApp.getState().setOpacity(0.5);
+check('media opacity set', approx((clip(VT()[0].id) as MediaClip).opacity ?? 0, 0.5));
+useApp.getState().setOpacity(1);
+check('media opacity cleared at 100%', (clip(VT()[0].id) as MediaClip).opacity === undefined);
+useApp.getState().setBlend('screen');
+check('blend set', (clip(VT()[0].id) as MediaClip).blend === 'screen');
+useApp.getState().setBlend('normal');
+check('blend cleared', (clip(VT()[0].id) as MediaClip).blend === undefined);
+useApp.getState().setEq({ bass: 0.8, treble: 0.4 });
+const eqc = clip(VT()[0].id) as MediaClip;
+check('eq set', approx(eqc.bass ?? 0, 0.8) && approx(eqc.treble ?? 0, 0.4));
+useApp.getState().setEq({ bass: 0, treble: 0 });
+check('eq cleared', (clip(VT()[0].id) as MediaClip).bass === undefined);
+useApp.getState().setReframe({ zoom: 1.8, panX: 0.1, panY: -0.2 });
+const rf = clip(VT()[0].id) as MediaClip;
+check('reframe set', approx(rf.zoom ?? 0, 1.8) && approx(rf.panX ?? 0, 0.1) && approx(rf.panY ?? 0, -0.2));
+useApp.getState().setReframe({ zoom: 1, panX: 0, panY: 0 });
+check('reframe cleared at neutral', (clip(VT()[0].id) as MediaClip).zoom === undefined);
+
+// ---- custom filters ----
+const NEUTRAL = { brightness: 1, contrast: 1, saturate: 1, sepia: 0, grayscale: 0, hue: 0 };
+useApp.getState().addCustomFilter('My Look', { ...NEUTRAL, saturate: 1.9, hue: 20 });
+const cfs = P().customFilters ?? [];
+check('custom filter added', cfs.length === 1 && cfs[0].name === 'My Look');
+useApp.getState().applyCustomFilter(cfs[0].id);
+const fc = (clip(VT()[0].id) as MediaClip).filter;
+check('custom filter applied', fc?.preset === 'custom' && fc.params.saturate === 1.9);
+useApp.getState().deleteCustomFilter(cfs[0].id);
+check('custom filter deleted', (P().customFilters ?? []).length === 0);
+check('clips using custom filter reset', (clip(VT()[0].id) as MediaClip).filter?.preset === 'none');
+
+// ---- text advanced style ----
+useApp.setState({ selectedClipId: textId });
+useApp.getState().updateSelectedText({ style: { opacity: 0.6, rotation: 12, letterSpacing: 0.4, lineHeight: 1.6 } });
+const ts = (clip(textId) as TextClip).style;
+check('text opacity set', approx(ts.opacity ?? 0, 0.6));
+check('text rotation set', ts.rotation === 12);
+check('text spacing + line height set', approx(ts.letterSpacing ?? 0, 0.4) && approx(ts.lineHeight ?? 0, 1.6));
+
+// ---- sticker opacity ----
+useApp.setState({ selectedClipId: stkId });
+useApp.getState().updateSelectedSticker({ opacity: 0.5 });
+check('sticker opacity set', approx((clip(stkId) as { opacity?: number }).opacity ?? 0, 0.5));
+
 console.log(failures === 0 ? '\nALL SMOKE TESTS PASSED' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

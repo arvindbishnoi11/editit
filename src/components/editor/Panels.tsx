@@ -1,9 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useApp } from '../../state/store';
 import { engine } from '../../engine/media';
 import { clipLen, findClip, projectDuration } from '../../lib/helpers';
 import {
   BG_COLORS,
+  BLENDS,
   FILTER_PRESETS,
   FONT_FACES,
   MOTIONS,
@@ -33,9 +34,21 @@ function useSelClip(): Clip | null {
 
 // ================= EDIT =================
 
+function clipOpacity(c: Clip): number {
+  if (c.kind === 'video' || c.kind === 'image') return (c as MediaClip).opacity ?? 1;
+  if (c.kind === 'sticker') return (c as StickerClip).opacity ?? 1;
+  if (c.kind === 'text') return (c as TextClip).style.opacity ?? 1;
+  return 1;
+}
+
 export function EditPanel() {
   const clip = useSelClip();
   const project = useApp((s) => s.project);
+  const setOpacity = useApp((s) => s.setOpacity);
+  const setBlend = useApp((s) => s.setBlend);
+  const setReframe = useApp((s) => s.setReframe);
+  const dragBegin = useApp((s) => s.dragBegin);
+  const dragEnd = useApp((s) => s.dragEnd);
   const splitSelected = useApp((s) => s.splitSelected);
   const deleteSelected = useApp((s) => s.deleteSelected);
   const rotate90 = useApp((s) => s.rotate90);
@@ -103,6 +116,80 @@ export function EditPanel() {
         {clip.kind === 'text' && <ActionBtn icon="speed" label="Duration" onClick={() => openTab('text')} />}
         {clip.kind === 'sticker' && <ActionBtn icon="speed" label="Size" onClick={() => openTab('stickers')} />}
       </div>
+
+      <span className="field-label">Opacity</span>
+      <Slider
+        label="Clip opacity"
+        value={clipOpacity(clip)}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={setOpacity}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(clip.id)}
+        format={(v) => `${Math.round(v * 100)}%`}
+      />
+
+      {isMedia && (
+        <>
+          <span className="field-label">Reframe</span>
+          <Slider
+            label="Zoom"
+            value={(clip as MediaClip).zoom ?? 1}
+            min={0.5}
+            max={4}
+            step={0.01}
+            onChange={(v) => setReframe({ zoom: v })}
+            onBegin={dragBegin}
+            onEnd={() => dragEnd(clip.id)}
+            format={(v) => `${v.toFixed(2)}×`}
+          />
+          <Slider
+            label="Position X"
+            value={(clip as MediaClip).panX ?? 0}
+            min={-0.5}
+            max={0.5}
+            step={0.005}
+            onChange={(v) => setReframe({ panX: v })}
+            onBegin={dragBegin}
+            onEnd={() => dragEnd(clip.id)}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+          <Slider
+            label="Position Y"
+            value={(clip as MediaClip).panY ?? 0}
+            min={-0.5}
+            max={0.5}
+            step={0.005}
+            onChange={(v) => setReframe({ panY: v })}
+            onBegin={dragBegin}
+            onEnd={() => dragEnd(clip.id)}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+
+          <span className="field-label">Blend mode</span>
+          <div className="chip-grid">
+            {BLENDS.map((b) => {
+              const cur = (clip as MediaClip).blend ?? 'normal';
+              return (
+                <button
+                  key={b.key}
+                  type="button"
+                  className={`chip${cur === b.key ? ' active' : ''}`}
+                  onClick={() => {
+                    dragBegin();
+                    setBlend(b.key as NonNullable<MediaClip['blend']>);
+                    dragEnd(clip.id);
+                  }}
+                >
+                  {b.label}
+                </button>
+              );
+            })}
+          </div>
+          <Hint>Blend modes mix this clip with the layers below it — try Screen on light backgrounds.</Hint>
+        </>
+      )}
     </div>
   );
 }
@@ -116,6 +203,7 @@ export function AudioPanel() {
   const setFadeIn = useApp((s) => s.setFadeIn);
   const setFadeOut = useApp((s) => s.setFadeOut);
   const setVoiceFx = useApp((s) => s.setVoiceFx);
+  const setEq = useApp((s) => s.setEq);
   const dragBegin = useApp((s) => s.dragBegin);
   const dragEnd = useApp((s) => s.dragEnd);
   const openSheet = useApp((s) => s.openSheet);
@@ -184,6 +272,30 @@ export function AudioPanel() {
         }}
       />
       {curVoice !== 'none' && <Hint>Play the clip to hear the {VOICE_FX.find((v) => v.key === curVoice)?.label} effect.</Hint>}
+
+      <span className="field-label">Equalizer</span>
+      <Slider
+        label="Bass"
+        value={(clip as AudioClip | MediaClip).bass ?? 0}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={(v) => setEq({ bass: v })}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(clip.id)}
+        format={(v) => `${Math.round(v * 100)}%`}
+      />
+      <Slider
+        label="Treble"
+        value={(clip as AudioClip | MediaClip).treble ?? 0}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={(v) => setEq({ treble: v })}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(clip.id)}
+        format={(v) => `${Math.round(v * 100)}%`}
+      />
     </div>
   );
 }
@@ -324,6 +436,52 @@ export function TextPanel() {
         onSelect={(k) => tap(() => update({ anim: k as TextClip['anim'] }))}
       />
 
+      <span className="field-label">Advanced</span>
+      <Slider
+        label="Opacity"
+        value={st.opacity ?? 1}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={(v) => update({ style: { opacity: v } })}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(tc.id)}
+        format={(v) => `${Math.round(v * 100)}%`}
+      />
+      <Slider
+        label="Rotation"
+        value={st.rotation ?? 0}
+        min={-180}
+        max={180}
+        step={1}
+        onChange={(v) => update({ style: { rotation: v } })}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(tc.id)}
+        format={(v) => `${Math.round(v)}°`}
+      />
+      <Slider
+        label="Letter spacing"
+        value={st.letterSpacing ?? 0}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={(v) => update({ style: { letterSpacing: v } })}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(tc.id)}
+        format={(v) => v.toFixed(2)}
+      />
+      <Slider
+        label="Line height"
+        value={st.lineHeight ?? 1.28}
+        min={1}
+        max={2.2}
+        step={0.02}
+        onChange={(v) => update({ style: { lineHeight: v } })}
+        onBegin={dragBegin}
+        onEnd={() => dragEnd(tc.id)}
+        format={(v) => v.toFixed(2)}
+      />
+
       <ToggleRow label="Shadow" value={st.shadow} onChange={(v) => tap(() => update({ style: { shadow: v } }))} />
       <ToggleRow label="Outline" value={st.outline} onChange={(v) => tap(() => update({ style: { outline: v } }))} />
 
@@ -385,6 +543,17 @@ export function StickerPanel() {
               onEnd={() => dragEnd(selected.id)}
               format={(v) => `${v.toFixed(1)}s`}
             />
+            <Slider
+              label="Opacity"
+              value={selected.opacity ?? 1}
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => update({ opacity: v })}
+              onBegin={dragBegin}
+              onEnd={() => dragEnd(selected.id)}
+              format={(v) => `${Math.round(v * 100)}%`}
+            />
             <span className="field-label">Animation</span>
             <ChipGrid
               options={STICKER_ANIMS}
@@ -420,12 +589,17 @@ export function StickerPanel() {
 
 export function FilterPanel() {
   const clip = useSelClip();
+  const project = useApp((s) => s.project);
   const setPreset = useApp((s) => s.setFilterPreset);
   const setIntensity = useApp((s) => s.setFilterIntensity);
   const setAdjust = useApp((s) => s.setFilterAdjust);
   const clearFilter = useApp((s) => s.clearFilter);
+  const addCustomFilter = useApp((s) => s.addCustomFilter);
+  const applyCustomFilter = useApp((s) => s.applyCustomFilter);
+  const deleteCustomFilter = useApp((s) => s.deleteCustomFilter);
   const dragBegin = useApp((s) => s.dragBegin);
   const dragEnd = useApp((s) => s.dragEnd);
+  const [cfName, setCfName] = useState('');
 
   if (!clip || (clip.kind !== 'video' && clip.kind !== 'image')) {
     return (
@@ -531,6 +705,68 @@ export function FilterPanel() {
         onEnd={() => dragEnd(mc.id)}
         format={(v) => `${Math.round(v)}°`}
       />
+
+      <span className="field-label">My filters</span>
+      {(project?.customFilters?.length ?? 0) > 0 && (
+        <div className="filter-carousel">
+          {project!.customFilters!.map((cf) => {
+            const active = f?.preset === 'custom';
+            return (
+              <button
+                key={cf.id}
+                type="button"
+                className={`filter-card${active ? ' active' : ''}`}
+                onClick={() => applyCustomFilter(cf.id)}
+              >
+                <span
+                  className="filter-thumb"
+                  style={
+                    poster
+                      ? { backgroundImage: `url(${poster})`, filter: filterCssString(cf.params) }
+                      : { background: 'linear-gradient(135deg,#1b212d,#12151d)', filter: filterCssString(cf.params) }
+                  }
+                >
+                  {!poster && <Icon name="filter" size={16} />}
+                </span>
+                <span className="filter-label">{cf.name}</span>
+                <span
+                  className="cf-delete"
+                  role="button"
+                  tabIndex={-1}
+                  aria-label={`Delete ${cf.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    deleteCustomFilter(cf.id);
+                  }}
+                >
+                  ×
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div className="save-filter-row">
+        <input
+          className="text-input"
+          value={cfName}
+          maxLength={24}
+          placeholder="Save current look as…"
+          onChange={(e) => setCfName(e.target.value)}
+        />
+        <button
+          type="button"
+          className="chip"
+          onClick={() => {
+            const cur = resolveFilterParams(f?.preset ?? 'none', Math.max(intensity, 0.999), params);
+            addCustomFilter(cfName, cur);
+            setCfName('');
+          }}
+        >
+          Save
+        </button>
+      </div>
+      <Hint>Tune Adjust sliders to create your own look, then save it — reuse it on any clip.</Hint>
 
       <div className="panel-actions">
         <ActionBtn icon="reset" label="Reset filters" onClick={clearFilter} />
