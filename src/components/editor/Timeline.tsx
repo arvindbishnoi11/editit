@@ -6,7 +6,7 @@ import { clamp, clipLen, fmtDuration, projectDuration } from '../../lib/helpers'
 import { Icon } from '../Icons';
 import type { Clip, MediaClip, Track, TrackKind } from '../../lib/types';
 
-const TRACK_H: Record<TrackKind, number> = { video: 66, audio: 50, text: 42, sticker: 42 };
+const TRACK_H: Record<TrackKind, number> = { video: 58, audio: 44, text: 36, sticker: 36 };
 const RULER_H = 26;
 const ZOOM_STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200];
 

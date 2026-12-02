@@ -899,7 +899,7 @@ button {
 /* ---------- timeline ---------- */
 
 .timeline-wrap {
-  height: clamp(168px, 30vh, 252px);
+  height: clamp(150px, 31vh, 224px);
   flex-shrink: 0;
   border-top: 1px solid var(--line);
   background: var(--panel);
@@ -935,7 +935,7 @@ button {
 .tl-scroll {
   flex: 1;
   overflow-x: auto;
-  overflow-y: hidden;
+  overflow-y: auto;
   position: relative;
   scrollbar-width: none;
 }

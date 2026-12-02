@@ -90,7 +90,6 @@ function probeVideo(file: Blob): Promise<{ duration: number; width: number; heig
     const v = document.createElement('video');
     v.preload = 'metadata';
     v.muted = true;
-    (Object.assign(v.style, { position: 'fixed', left: '-9999px', top: '0' } as CSSStyleDeclaration), v);
     const timer = setTimeout(() => {
       cleanup();
       reject(new Error('timeout'));
